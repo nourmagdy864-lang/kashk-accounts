@@ -741,25 +741,4 @@ function showUpdateBar() {
   document.body.appendChild(b);
 }
 
-if ('serviceWorker' in navigator) {
-  const hadController = !!navigator.serviceWorker.controller;
-  let done = false;
-  navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (!hadController || done) return;
-    if (Date.now() - lastReload < 8000) return;
-    done = true;
-    lastReload = Date.now();
-    const sheet = document.getElementById('sheet');
-    const busy = (sheet && sheet.classList.contains('on')) ||
-      (document.activeElement && /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName));
-    if (busy) showUpdateBar(); else location.reload();
-  });
-  window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js').then(reg => {
-      document.addEventListener('visibilitychange', () => {
-        if (!document.hidden) reg.update().catch(() => { });
-      });
-      setInterval(() => reg.update().catch(() => { }), 30 * 60 * 1000);
-    }).catch(() => { });
-  });
-}
+/* legacy build: no service-worker listener */
