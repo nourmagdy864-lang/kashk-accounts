@@ -1,5 +1,5 @@
 /* حسابات الكشك — offline shell */
-const CACHE = 'kashk-v3';
+const CACHE = 'kashk-v4';
 const ASSETS = [
   './',
   './index.html',
