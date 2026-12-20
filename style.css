@@ -53,9 +53,11 @@ header.app{
 }
 .icon-btn:active{background:var(--surface-2)}
 .icon-btn svg{width:21px;height:21px}
+.hdr-actions{display:flex;gap:8px}
+.icon-btn.accent{background:var(--accent-soft);border-color:var(--accent-line);color:var(--accent-bright)}
 
 /* ---------- layout ---------- */
-main{padding:6px 16px calc(var(--nav-h) + env(safe-area-inset-bottom) + 158px)}
+main{padding:6px 16px calc(var(--nav-h) + env(safe-area-inset-bottom) + 40px)}
 .screen{display:none;animation:fade .16s ease-out}
 .screen.on{display:block}
 @keyframes fade{from{opacity:.4}to{opacity:1}}
@@ -160,16 +162,6 @@ nav.tabs button{
 nav.tabs button svg{width:23px;height:23px}
 nav.tabs button.on{color:var(--accent-bright);background:var(--accent-soft)}
 
-.fab{
-  position:fixed;z-index:25;
-  inset-inline-end:16px;bottom:calc(var(--nav-h) + env(safe-area-inset-bottom) + 14px);
-  height:58px;padding:0 20px;border-radius:18px;
-  display:flex;align-items:center;gap:8px;
-  background:linear-gradient(180deg,#17d295,#0ea273);
-  color:#04140f;font-weight:800;font-size:16.5px;
-  box-shadow:0 14px 34px -12px rgba(16,185,129,.85), 0 0 0 1px rgba(0,0,0,.3);
-}
-.fab svg{width:20px;height:20px}
 
 /* ---------- sheet ---------- */
 .backdrop{
