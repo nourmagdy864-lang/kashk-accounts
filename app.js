@@ -1,0 +1,681 @@
+'use strict';
+
+/* ============================================================
+   حسابات الكشك — offline accounting for the restaurant
+   data: localStorage only. export / import for backup.
+   ============================================================ */
+
+const KEY = 'kashk.accounts.v1';
+const MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
+const WEEK = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+
+const nf = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
+const money = v => nf.format(Math.round((Number(v) || 0) * 100) / 100);
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const pad = n => String(n).padStart(2, '0');
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+const CHEV = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>';
+const BACK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>';
+
+/* ---------------- data ---------------- */
+function blank() { return { version: 1, sales: [], customers: [], payments: [], expenses: [], meta: {} }; }
+
+function toNum(v) { const n = Number(String(v).replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 0x0660)).replace(/[۰-۹]/g, d => String(d.charCodeAt(0) - 0x06F0)).replace(/[،,٬\s]/g, '').replace(/٫/g, '.')); return isFinite(n) ? n : 0; }
+function toTs(v) { const d = new Date(v); return isNaN(d.getTime()) ? new Date().toISOString() : d.toISOString(); }
+
+function normalize(d) {
+  const s = blank();
+  if (!d || typeof d !== 'object') return s;
+  s.customers = (Array.isArray(d.customers) ? d.customers : [])
+    .filter(c => c && typeof c === 'object' && String(c.name || '').trim())
+    .map(c => ({ id: c.id || uid(), name: String(c.name).trim(), phone: String(c.phone || '').trim(), createdAt: toTs(c.createdAt || new Date()) }));
+  const ids = new Set(s.customers.map(c => c.id));
+  s.sales = (Array.isArray(d.sales) ? d.sales : [])
+    .filter(x => x && typeof x === 'object')
+    .map(x => ({
+      id: x.id || uid(),
+      amount: Math.abs(toNum(x.amount)),
+      type: x.type === 'credit' ? 'credit' : 'cash',
+      customerId: x.customerId && ids.has(x.customerId) ? x.customerId : null,
+      note: String(x.note || ''),
+      ts: toTs(x.ts || new Date())
+    }))
+    .filter(x => x.amount > 0);
+  s.payments = (Array.isArray(d.payments) ? d.payments : [])
+    .filter(x => x && typeof x === 'object')
+    .map(x => ({ id: x.id || uid(), customerId: x.customerId, amount: Math.abs(toNum(x.amount)), note: String(x.note || ''), ts: toTs(x.ts || new Date()) }))
+    .filter(x => x.amount > 0 && ids.has(x.customerId));
+  s.expenses = (Array.isArray(d.expenses) ? d.expenses : [])
+    .filter(x => x && typeof x === 'object')
+    .map(x => ({ id: x.id || uid(), amount: Math.abs(toNum(x.amount)), note: String(x.note || ''), ts: toTs(x.ts || new Date()) }))
+    .filter(x => x.amount > 0);
+  s.meta = (d.meta && typeof d.meta === 'object') ? d.meta : {};
+  return s;
+}
+
+function load() {
+  try { const raw = localStorage.getItem(KEY); return raw ? normalize(JSON.parse(raw)) : blank(); }
+  catch (e) { return blank(); }
+}
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify(state)); }
+  catch (e) { toast('مش قادر يحفظ على الجهاز'); }
+}
+
+let state = load();
+const ui = { tab: 'today', customer: null, openDay: null, monthOffset: 0, sheet: null };
+
+/* ---------------- date helpers ---------------- */
+function dayKeyOf(ts) { const d = new Date(ts); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
+function todayKey() { return dayKeyOf(new Date()); }
+function monthKeyOf(ts) { const d = new Date(ts); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; }
+function currentMonthKey() { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() + ui.monthOffset); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; }
+function monthLabel(mk) { const [y, m] = mk.split('-').map(Number); return `${MONTHS[m - 1]} ${y}`; }
+function fmtTime(ts) { const d = new Date(ts); let h = d.getHours(); const ap = h < 12 ? 'ص' : 'م'; h = h % 12 || 12; return `${h}:${pad(d.getMinutes())} ${ap}`; }
+function fmtDayShort(ts) { const d = new Date(ts); return `${WEEK[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}`; }
+function fmtDayKey(k) { const [y, m, dd] = k.split('-').map(Number); return fmtDayShort(new Date(y, m - 1, dd)); }
+function localInput(ts) {
+  const d = new Date(ts);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/* ---------------- totals ---------------- */
+function salesOf(list) {
+  const r = { total: 0, cash: 0, credit: 0, count: list.length };
+  for (const s of list) { r.total += s.amount; if (s.type === 'credit') r.credit += s.amount; else r.cash += s.amount; }
+  return r;
+}
+function salesInDay(k) { return state.sales.filter(s => dayKeyOf(s.ts) === k); }
+function salesInMonth(mk) { return state.sales.filter(s => monthKeyOf(s.ts) === mk); }
+function expensesInDay(k) { return state.expenses.filter(e => dayKeyOf(e.ts) === k); }
+function expensesInMonth(mk) { return state.expenses.filter(e => monthKeyOf(e.ts) === mk); }
+function sum(list) { return list.reduce((a, x) => a + x.amount, 0); }
+
+function customerName(id) { const c = state.customers.find(x => x.id === id); return c ? c.name : 'عميل'; }
+function customer(id) { return state.customers.find(x => x.id === id) || null; }
+function balanceOf(id) {
+  let bal = 0;
+  for (const s of state.sales) if (s.type === 'credit' && s.customerId === id) bal += s.amount;
+  for (const p of state.payments) if (p.customerId === id) bal -= p.amount;
+  return Math.round(bal * 100) / 100;
+}
+function totalOutstanding() { return state.customers.reduce((a, c) => a + Math.max(0, balanceOf(c.id)), 0); }
+
+/* ---------------- ui helpers ---------------- */
+let toastTimer = null;
+function toast(msg) {
+  const box = document.getElementById('toast');
+  box.firstElementChild.textContent = msg;
+  box.classList.add('on');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => box.classList.remove('on'), 2200);
+}
+function openSheet(kind, payload) {
+  ui.sheet = { kind, payload: payload || {} };
+  paintSheet();
+  document.getElementById('backdrop').classList.add('on');
+  document.getElementById('sheet').classList.add('on');
+}
+function closeSheet() {
+  ui.sheet = null;
+  document.getElementById('backdrop').classList.remove('on');
+  document.getElementById('sheet').classList.remove('on');
+  document.getElementById('sheet').innerHTML = '';
+}
+function paintSheet() {
+  if (!ui.sheet) return;
+  const el = document.getElementById('sheet');
+  const { kind, payload } = ui.sheet;
+  let html = '<div class="grab"></div>';
+  if (kind === 'sale') html += saleSheetHTML(payload.id);
+  else if (kind === 'payment') html += paymentSheetHTML(payload.customerId, payload.amount);
+  else if (kind === 'customer') html += customerSheetHTML(payload.id);
+  else if (kind === 'expense') html += expenseSheetHTML(payload.id);
+  else if (kind === 'backup') html += backupSheetHTML();
+  el.innerHTML = html;
+  el.scrollTop = 0;
+  const first = el.querySelector('input.amount, input.input');
+  if (first && window.matchMedia('(min-width: 0px)').matches) setTimeout(() => { try { first.focus({ preventScroll: true }); } catch (e) { } }, 180);
+}
+
+/* ---------------- sheets ---------------- */
+function saleSheetHTML(id) {
+  const s = id ? state.sales.find(x => x.id === id) : null;
+  const type = s ? s.type : 'cash';
+  const custId = s ? (s.customerId || '') : '';
+  const custs = state.customers.slice().sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+  return `
+  <h3>${s ? 'تعديل البيعة' : 'بيعة جديدة'}</h3>
+  <div class="sheet-sub">${s ? esc(fmtDayShort(s.ts) + ' · ' + fmtTime(s.ts)) : 'اكتب المبلغ، وبعدين كاش ولا آجل'}</div>
+  <form data-form="sale" data-id="${s ? s.id : ''}">
+    <div class="field">
+      <label for="f-amount">المبلغ (ج.م)</label>
+      <input class="input amount num" id="f-amount" name="amount" inputmode="decimal" autocomplete="off"
+             placeholder="0" value="${s ? esc(money(s.amount)) : ''}">
+    </div>
+    <div class="field">
+      <label>نوع البيعة</label>
+      <div class="seg" id="type-seg">
+        <button type="button" data-action="sale-type" data-type="cash" class="${type === 'cash' ? 'on' : ''}">كاش</button>
+        <button type="button" data-action="sale-type" data-type="credit" class="${type === 'credit' ? 'on' : ''}">آجل</button>
+      </div>
+      <input type="hidden" id="f-type" name="type" value="${type}">
+    </div>
+    <div class="field" id="cust-block" style="${type === 'credit' ? '' : 'display:none'}">
+      <label>العميل</label>
+      <div class="pick-list" id="cust-picks">
+        ${custs.map(c => `<button type="button" class="pick ${custId === c.id ? 'on' : ''}" data-action="pick-customer" data-id="${c.id}">${esc(c.name)}</button>`).join('')}
+        <button type="button" class="pick ${custId === '' ? 'on' : ''}" data-action="pick-customer" data-id="__new">+ عميل جديد</button>
+      </div>
+      <input type="hidden" id="f-customer" name="customerId" value="${esc(custId)}">
+      <div id="new-cust" style="${custId === '' ? '' : 'display:none'}">
+        <div class="field"><label for="f-new-name">اسم العميل</label>
+          <input class="input" id="f-new-name" name="newName" autocomplete="off" placeholder="مثال: محمد الطيب"></div>
+        <div class="field"><label for="f-new-phone">رقم التليفون (اختياري)</label>
+          <input class="input num" id="f-new-phone" name="newPhone" inputmode="tel" autocomplete="off" placeholder="01xxxxxxxxx"></div>
+      </div>
+    </div>
+    <div class="field">
+      <label for="f-note">ملاحظة (اختياري)</label>
+      <input class="input" id="f-note" name="note" autocomplete="off" placeholder="مثال: أوردر سفري" value="${s ? esc(s.note) : ''}">
+    </div>
+    <div class="field">
+      <label for="f-date">التاريخ والوقت</label>
+      <input class="input num" id="f-date" name="date" type="datetime-local" value="${localInput(s ? s.ts : new Date())}">
+    </div>
+    <div class="sheet-actions">
+      <button class="btn primary" type="submit">${s ? 'حفظ التعديل' : 'تسجيل البيعة'}</button>
+      ${s ? `<button class="btn danger" type="button" data-action="del-sale" data-id="${s.id}">حذف البيعة</button>` : ''}
+      <button class="btn ghost" type="button" data-action="close-sheet">إلغاء</button>
+    </div>
+  </form>`;
+}
+
+function paymentSheetHTML(customerId, amount) {
+  const c = customer(customerId);
+  const bal = balanceOf(customerId);
+  return `
+  <h3>تسجيل دفعة</h3>
+  <div class="sheet-sub">${esc(c ? c.name : '')} · عليه ${money(bal)} ج.م</div>
+  <form data-form="payment" data-customer="${esc(customerId)}">
+    <div class="field">
+      <label for="f-amount">المبلغ المدفوع (ج.م)</label>
+      <input class="input amount num" id="f-amount" name="amount" inputmode="decimal" autocomplete="off"
+             placeholder="0" value="${amount ? esc(money(amount)) : ''}">
+    </div>
+    <div class="field">
+      <label for="f-note">ملاحظة (اختياري)</label>
+      <input class="input" id="f-note" name="note" autocomplete="off" placeholder="مثال: دفع نص المبلغ">
+    </div>
+    <div class="field">
+      <label for="f-date">التاريخ والوقت</label>
+      <input class="input num" id="f-date" name="date" type="datetime-local" value="${localInput(new Date())}">
+    </div>
+    <div class="sheet-actions">
+      <button class="btn primary" type="submit">تسجيل الدفعة</button>
+      <button class="btn ghost" type="button" data-action="close-sheet">إلغاء</button>
+    </div>
+  </form>`;
+}
+
+function customerSheetHTML(id) {
+  const c = id ? customer(id) : null;
+  return `
+  <h3>${c ? 'تعديل العميل' : 'عميل جديد'}</h3>
+  <div class="sheet-sub">${c ? 'عليه ' + money(balanceOf(c.id)) + ' ج.م' : 'الاسم والتليفون بس'}</div>
+  <form data-form="customer" data-id="${c ? c.id : ''}">
+    <div class="field">
+      <label for="f-name">الاسم</label>
+      <input class="input" id="f-name" name="name" autocomplete="off" placeholder="مثال: محمد الطيب" value="${c ? esc(c.name) : ''}">
+    </div>
+    <div class="field">
+      <label for="f-phone">التليفون (اختياري)</label>
+      <input class="input num" id="f-phone" name="phone" inputmode="tel" autocomplete="off" placeholder="01xxxxxxxxx" value="${c ? esc(c.phone) : ''}">
+    </div>
+    <div class="sheet-actions">
+      <button class="btn primary" type="submit">حفظ</button>
+      <button class="btn ghost" type="button" data-action="close-sheet">إلغاء</button>
+    </div>
+  </form>`;
+}
+
+function expenseSheetHTML(id) {
+  const e = id ? state.expenses.find(x => x.id === id) : null;
+  return `
+  <h3>${e ? 'تعديل مصروف' : 'مصروف جديد'}</h3>
+  <div class="sheet-sub">مصاريف الشغل: بوتاجاز، خضار، توصيل…</div>
+  <form data-form="expense" data-id="${e ? e.id : ''}">
+    <div class="field">
+      <label for="f-amount">المبلغ (ج.م)</label>
+      <input class="input amount num" id="f-amount" name="amount" inputmode="decimal" autocomplete="off"
+             placeholder="0" value="${e ? esc(money(e.amount)) : ''}">
+    </div>
+    <div class="field">
+      <label for="f-note">المصروف في إيه</label>
+      <input class="input" id="f-note" name="note" autocomplete="off" placeholder="مثال: بوتاجاز" value="${e ? esc(e.note) : ''}">
+    </div>
+    <div class="field">
+      <label for="f-date">التاريخ والوقت</label>
+      <input class="input num" id="f-date" name="date" type="datetime-local" value="${localInput(e ? e.ts : new Date())}">
+    </div>
+    <div class="sheet-actions">
+      <button class="btn primary" type="submit">حفظ</button>
+      ${e ? `<button class="btn danger" type="button" data-action="del-expense" data-id="${e.id}">حذف المصروف</button>` : ''}
+      <button class="btn ghost" type="button" data-action="close-sheet">إلغاء</button>
+    </div>
+  </form>`;
+}
+
+function backupSheetHTML() {
+  const last = state.meta && state.meta.lastExport ? fmtDayShort(state.meta.lastExport) + ' · ' + fmtTime(state.meta.lastExport) : 'لسه ما عملتش نسخة';
+  return `
+  <h3>نسخة احتياطية</h3>
+  <div class="sheet-sub">البيانات كلها محفوظة على الجهاز ده لوحده. صدّر نسخة كل فترة، ولو غيّرت موبايل استوردها.</div>
+  <div class="mini"><span>آخر نسخة</span><b>${esc(last)}</b></div>
+  <div class="mini"><span>بيوع مسجلة</span><b>${state.sales.length}</b></div>
+  <div class="mini"><span>عملاء آجل</span><b>${state.customers.length}</b></div>
+  <div class="mini"><span>مصاريف</span><b>${state.expenses.length}</b></div>
+  <div class="sheet-actions">
+    <button class="btn primary" type="button" data-action="export">تصدير نسخة (ملف)</button>
+    <label class="btn" for="f-import" style="cursor:pointer">استيراد نسخة من ملف</label>
+    <input id="f-import" type="file" accept="application/json,.json" style="display:none" data-role="import">
+    <button class="btn ghost" type="button" data-action="close-sheet">قفل</button>
+  </div>
+  <p class="note">الاستيراد بيستبدل اللي على الجهاز بالنسخة اللي في الملف.</p>`;
+}
+
+/* ---------------- screens ---------------- */
+function todayScreen() {
+  const k = todayKey();
+  const t = salesOf(salesInDay(k));
+  const exp = sum(expensesInDay(k));
+  const net = t.total - exp;
+  const rows = salesInDay(k).slice().sort((a, b) => new Date(b.ts) - new Date(a.ts));
+  return `
+  <div class="hero">
+    <div class="label">مبيعات النهارده</div>
+    <div class="value"><span class="num">${money(t.total)}</span><span class="cur">ج.م</span></div>
+    <div class="sub">${esc(fmtDayShort(new Date()))} · ${t.count} ${t.count === 1 ? 'طلب' : 'طلب'}</div>
+  </div>
+  <div class="grid2">
+    <div class="stat"><div class="k">كاش</div><div class="v num">${money(t.cash)}<span class="cur">ج.م</span></div></div>
+    <div class="stat accent"><div class="k">آجل</div><div class="v num">${money(t.credit)}<span class="cur">ج.م</span></div></div>
+  </div>
+  <div class="grid2">
+    <div class="stat"><div class="k">مصاريف النهارده</div><div class="v num">${money(exp)}<span class="cur">ج.م</span></div></div>
+    <div class="stat"><div class="k">الصافي</div><div class="v num">${money(net)}<span class="cur">ج.م</span></div></div>
+  </div>
+  <div class="cta"><button class="btn primary" data-action="new-sale">＋ تسجيل بيعة</button></div>
+  <section>
+    <div class="sec-head"><h2>عمليات النهارده</h2><span class="hint">${rows.length ? 'اضغط للتعديل' : ''}</span></div>
+    ${rows.length ? `<div class="list">${rows.map(saleRow).join('')}</div>`
+      : `<div class="empty">مفيش عمليات النهارده لسه.<br><b>سجّل أول بيعة</b> من الزرار اللي فوق.</div>`}
+  </section>`;
+}
+
+function saleRow(s) {
+  const isCredit = s.type === 'credit';
+  const title = isCredit ? customerName(s.customerId) : 'كاش';
+  const bits = [fmtTime(s.ts)];
+  if (s.note) bits.push(s.note);
+  return `<button class="row" data-action="edit-sale" data-id="${s.id}">
+    <span class="chip ${isCredit ? 'credit' : 'plain'}">${isCredit ? 'آجل' : 'كاش'}</span>
+    <span class="body">
+      <span class="t1">${esc(title)}</span>
+      <span class="t2">${esc(bits.join(' · '))}</span>
+    </span>
+    <span class="amt pos">${money(s.amount)}</span>
+  </button>`;
+}
+
+function monthScreen() {
+  const mk = currentMonthKey();
+  const t = salesOf(salesInMonth(mk));
+  const exp = sum(expensesInMonth(mk));
+  const net = t.total - exp;
+  const days = {};
+  for (const s of salesInMonth(mk)) { const k = dayKeyOf(s.ts); (days[k] = days[k] || { sales: [], exp: [] }).sales.push(s); }
+  for (const e of expensesInMonth(mk)) { const k = dayKeyOf(e.ts); (days[k] = days[k] || { sales: [], exp: [] }).exp.push(e); }
+  const keys = Object.keys(days).sort((a, b) => b.localeCompare(a));
+  return `
+  <div class="hero">
+    <div class="label">مبيعات ${esc(monthLabel(mk))}</div>
+    <div class="value"><span class="num">${money(t.total)}</span><span class="cur">ج.م</span></div>
+    <div class="sub">${t.count} ${t.count === 1 ? 'طلب' : 'طلب'} · ${keys.length} يوم فيه حركة</div>
+  </div>
+  <div class="grid2">
+    <div class="stat"><div class="k">كاش</div><div class="v num">${money(t.cash)}<span class="cur">ج.م</span></div></div>
+    <div class="stat accent"><div class="k">آجل</div><div class="v num">${money(t.credit)}<span class="cur">ج.م</span></div></div>
+  </div>
+  <div class="grid2">
+    <div class="stat"><div class="k">مصاريف الشهر</div><div class="v num">${money(exp)}<span class="cur">ج.م</span></div></div>
+    <div class="stat"><div class="k">الصافي</div><div class="v num">${money(net)}<span class="cur">ج.م</span></div></div>
+  </div>
+  <div class="btn-row" style="margin-top:10px">
+    <button class="btn sm" data-action="month-prev">الشهر اللي فات</button>
+    <button class="btn sm" data-action="month-next" ${ui.monthOffset >= 0 ? 'disabled style="opacity:.4"' : ''}>الشهر اللي بعده</button>
+  </div>
+  <section>
+    <div class="sec-head"><h2>يوم بيوم</h2><span class="hint">اضغط اليوم تشوف تفاصيله</span></div>
+    ${keys.length ? `<div class="list">${keys.map(k => dayRow(k, days[k])).join('')}</div>`
+      : `<div class="empty">مفيش حركة في ${esc(monthLabel(mk))}.</div>`}
+  </section>`;
+}
+
+function dayRow(k, d) {
+  const t = salesOf(d.sales);
+  const exp = sum(d.exp);
+  const open = ui.openDay === k;
+  return `<div class="day-row">
+    <button class="day-head" data-action="toggle-day" data-key="${k}">
+      <span>
+        <span class="d1">${esc(fmtDayKey(k))}</span>
+        <span class="d2">${t.count} ${t.count === 1 ? 'طلب' : 'طلب'}${exp ? ' · مصاريف ' + money(exp) : ''}</span>
+      </span>
+      <span class="amt num">${money(t.total)}</span>
+    </button>
+    ${open ? `<div class="day-detail">
+      ${d.sales.slice().sort((a, b) => new Date(b.ts) - new Date(a.ts)).map(s => `<div class="mini"><span>${esc((s.type === 'credit' ? customerName(s.customerId) : 'كاش') + ' · ' + fmtTime(s.ts))}</span><b>${money(s.amount)}</b></div>`).join('')}
+      ${d.exp.map(e => `<div class="mini"><span>مصروف · ${esc(e.note || '')}</span><b>−${money(e.amount)}</b></div>`).join('')}
+    </div>` : ''}
+  </div>`;
+}
+
+function creditScreen() {
+  if (ui.customer) return customerScreen(ui.customer);
+  const custs = state.customers.slice().sort((a, b) => balanceOf(b.id) - balanceOf(a.id));
+  const total = totalOutstanding();
+  const owing = custs.filter(c => balanceOf(c.id) > 0);
+  return `
+  <div class="hero">
+    <div class="label">إجمالي الآجل عند الناس</div>
+    <div class="value"><span class="num">${money(total)}</span><span class="cur">ج.م</span></div>
+    <div class="sub">${owing.length} عميل عليهم فلوس من ${custs.length}</div>
+  </div>
+  <div class="cta"><button class="btn" data-action="new-customer">＋ عميل جديد</button></div>
+  <section>
+    <div class="sec-head"><h2>العملاء</h2><span class="hint">اضغط العميل تشوف حسابه</span></div>
+    ${custs.length ? `<div class="list">${custs.map(c => {
+      const bal = balanceOf(c.id);
+      return `<button class="row" data-action="open-customer" data-id="${c.id}">
+        <span class="avatar">${esc(c.name.trim().charAt(0))}</span>
+        <span class="body">
+          <span class="t1">${esc(c.name)}</span>
+          <span class="t2">${bal > 0 ? 'عليه' : 'مسدد'}${c.phone ? ' · ' + esc(c.phone) : ''}</span>
+        </span>
+        <span class="amt ${bal > 0 ? 'pos' : 'neg'}">${money(bal)}</span>
+        <span class="chev">${CHEV}</span>
+      </button>`;
+    }).join('')}</div>` : `<div class="empty">مفيش عملاء آجل لسه.<br><b>ضيف عميل</b> أول ما تبيع لحد بالآجل.</div>`}
+  </section>`;
+}
+
+function customerScreen(id) {
+  const c = customer(id);
+  if (!c) { ui.customer = null; return creditScreen(); }
+  const bal = balanceOf(id);
+  const hist = [];
+  for (const s of state.sales) if (s.type === 'credit' && s.customerId === id) hist.push({ ts: s.ts, kind: 'sale', amount: s.amount, note: s.note, id: s.id });
+  for (const p of state.payments) if (p.customerId === id) hist.push({ ts: p.ts, kind: 'pay', amount: p.amount, note: p.note, id: p.id });
+  hist.sort((a, b) => new Date(b.ts) - new Date(a.ts));
+  return `
+  <button class="back-link" data-action="back-credit">${BACK} كل العملاء</button>
+  <div class="person">
+    <span class="avatar">${esc(c.name.trim().charAt(0))}</span>
+    <span style="flex:1">
+      <span class="nm" style="display:block">${esc(c.name)}</span>
+      ${c.phone ? `<a class="ph" href="tel:${esc(c.phone)}" style="color:inherit;text-decoration:none;display:block">${esc(c.phone)}</a>` : ''}
+    </span>
+    <button class="icon-btn" data-action="edit-customer" data-id="${c.id}" aria-label="تعديل">✎</button>
+  </div>
+  <div class="hero" style="margin-top:14px">
+    <div class="label">${bal > 0 ? 'عليه آجل' : 'حسابه مسدد'}</div>
+    <div class="value"><span class="num">${money(bal)}</span><span class="cur">ج.م</span></div>
+    <div class="sub">${hist.length} حركة على الحساب</div>
+  </div>
+  <div class="grid2" style="margin-top:10px">
+    <button class="btn primary sm" data-action="pay" data-id="${c.id}" ${bal > 0 ? '' : 'disabled style="opacity:.4"'}>تسجيل دفعة</button>
+    <button class="btn sm" data-action="settle" data-id="${c.id}" ${bal > 0 ? '' : 'disabled style="opacity:.4"'}>تسوية كاملة</button>
+  </div>
+  <div class="cta"><button class="btn sm" data-action="credit-sale" data-id="${c.id}">＋ بيعة آجل للعميل</button></div>
+  <section>
+    <div class="sec-head"><h2>الحساب</h2><span class="hint">آجل ودفعات</span></div>
+    ${hist.length ? `<div class="list">${hist.map(h => `<div class="row" style="min-height:56px">
+      <span class="chip ${h.kind === 'sale' ? 'credit' : 'plain'}">${h.kind === 'sale' ? 'آجل' : 'دفعة'}</span>
+      <span class="body">
+        <span class="t1" style="font-size:15px">${h.kind === 'sale' ? 'بيعة آجل' : 'دفعة'}</span>
+        <span class="t2">${esc(fmtDayShort(h.ts) + ' · ' + fmtTime(h.ts))}${h.note ? ' · ' + esc(h.note) : ''}</span>
+      </span>
+      <span class="amt ${h.kind === 'sale' ? 'pos' : 'neg'}">${h.kind === 'sale' ? '+' : '−'}${money(h.amount)}</span>
+    </div>`).join('')}</div>` : `<div class="empty">مفيش حركة على الحساب.</div>`}
+  </section>`;
+}
+
+function expensesScreen() {
+  const k = todayKey(), mk = currentMonthKey();
+  const today = sum(expensesInDay(k));
+  const month = sum(expensesInMonth(mk));
+  const list = expensesInMonth(mk).slice().sort((a, b) => new Date(b.ts) - new Date(a.ts));
+  return `
+  <div class="hero">
+    <div class="label">مصاريف ${esc(monthLabel(mk))}</div>
+    <div class="value"><span class="num">${money(month)}</span><span class="cur">ج.م</span></div>
+    <div class="sub">النهارده: ${money(today)} ج.م</div>
+  </div>
+  <div class="cta"><button class="btn" data-action="new-expense">＋ مصروف جديد</button></div>
+  <section>
+    <div class="sec-head"><h2>مصاريف الشهر</h2><span class="hint">${list.length} مصروف</span></div>
+    ${list.length ? `<div class="list">${list.map(e => `<button class="row" data-action="edit-expense" data-id="${e.id}">
+      <span class="body">
+        <span class="t1">${esc(e.note || 'مصروف')}</span>
+        <span class="t2">${esc(fmtDayShort(e.ts) + ' · ' + fmtTime(e.ts))}</span>
+      </span>
+      <span class="amt neg">${money(e.amount)}</span>
+    </button>`).join('')}</div>` : `<div class="empty">مفيش مصاريف الشهر ده.</div>`}
+  </section>`;
+}
+
+/* ---------------- render ---------------- */
+function render() {
+  const view = document.getElementById('view');
+  let html = '';
+  if (ui.tab === 'today') html = todayScreen();
+  else if (ui.tab === 'month') html = monthScreen();
+  else if (ui.tab === 'credit') html = creditScreen();
+  else html = expensesScreen();
+  view.innerHTML = `<div class="screen on">${html}</div>`;
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === ui.tab));
+  const sub = document.getElementById('hdr-sub');
+  sub.textContent = ui.tab === 'today' ? 'النهارده' : ui.tab === 'month' ? monthLabel(currentMonthKey()) : ui.tab === 'credit' ? 'الآجل' : 'مصاريف';
+}
+
+/* ---------------- actions ---------------- */
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-action]');
+  if (!el) return;
+  const a = el.dataset.action;
+  const id = el.dataset.id;
+
+  if (a === 'tab') { ui.tab = el.dataset.tab; ui.customer = null; render(); window.scrollTo({ top: 0 }); return; }
+  if (a === 'new-sale') { openSheet('sale', {}); return; }
+  if (a === 'edit-sale') { openSheet('sale', { id }); return; }
+  if (a === 'close-sheet') { closeSheet(); return; }
+  if (a === 'sale-type') {
+    const t = el.dataset.type;
+    document.getElementById('f-type').value = t;
+    document.querySelectorAll('#type-seg button').forEach(b => b.classList.toggle('on', b.dataset.type === t));
+    document.getElementById('cust-block').style.display = t === 'credit' ? '' : 'none';
+    return;
+  }
+  if (a === 'pick-customer') {
+    const cid = el.dataset.id;
+    document.getElementById('f-customer').value = cid === '__new' ? '' : cid;
+    document.querySelectorAll('#cust-picks .pick').forEach(b => b.classList.toggle('on', b.dataset.id === cid));
+    document.getElementById('new-cust').style.display = cid === '__new' ? '' : 'none';
+    if (cid === '__new') setTimeout(() => { const n = document.getElementById('f-new-name'); if (n) n.focus({ preventScroll: true }); }, 100);
+    return;
+  }
+  if (a === 'del-sale') {
+    if (!confirm('تحذف البيعة دي؟')) return;
+    state.sales = state.sales.filter(s => s.id !== id);
+    save(); closeSheet(); render(); toast('اتحذفت');
+    return;
+  }
+  if (a === 'open-customer') { ui.customer = id; render(); window.scrollTo({ top: 0 }); return; }
+  if (a === 'back-credit') { ui.customer = null; render(); return; }
+  if (a === 'new-customer') { openSheet('customer', {}); return; }
+  if (a === 'edit-customer') { openSheet('customer', { id }); return; }
+  if (a === 'pay') { openSheet('payment', { customerId: id }); return; }
+  if (a === 'settle') {
+    const bal = balanceOf(id);
+    if (bal <= 0) return;
+    if (!confirm(`تسوية كاملة: ${money(bal)} ج.م دفعة من ${customerName(id)}؟`)) return;
+    state.payments.push({ id: uid(), customerId: id, amount: bal, note: 'تسوية كاملة', ts: new Date().toISOString() });
+    save(); render(); toast('تمت التسوية');
+    return;
+  }
+  if (a === 'credit-sale') { openSheet('sale', { customerId: id, credit: true }); return; }
+  if (a === 'new-expense') { openSheet('expense', {}); return; }
+  if (a === 'edit-expense') { openSheet('expense', { id }); return; }
+  if (a === 'del-expense') {
+    if (!confirm('تحذف المصروف ده؟')) return;
+    state.expenses = state.expenses.filter(x => x.id !== id);
+    save(); closeSheet(); render(); toast('اتحذف');
+    return;
+  }
+  if (a === 'toggle-day') { ui.openDay = ui.openDay === el.dataset.key ? null : el.dataset.key; render(); return; }
+  if (a === 'month-prev') { ui.monthOffset -= 1; ui.openDay = null; render(); return; }
+  if (a === 'month-next') { if (ui.monthOffset < 0) { ui.monthOffset += 1; ui.openDay = null; render(); } return; }
+  if (a === 'open-backup') { openSheet('backup', {}); return; }
+  if (a === 'export') { exportBackup(); return; }
+});
+
+/* credit-sale prefill needs type=credit + customer selected */
+const _openSheet = openSheet;
+openSheet = function (kind, payload) {
+  _openSheet(kind, payload);
+  if (kind === 'sale' && payload && payload.credit) {
+    const t = document.getElementById('f-type'); if (t) t.value = 'credit';
+    document.querySelectorAll('#type-seg button').forEach(b => b.classList.toggle('on', b.dataset.type === 'credit'));
+    const cb = document.getElementById('cust-block'); if (cb) cb.style.display = '';
+    const fc = document.getElementById('f-customer'); if (fc) fc.value = payload.customerId || '';
+    document.querySelectorAll('#cust-picks .pick').forEach(b => b.classList.toggle('on', b.dataset.id === payload.customerId));
+    const nc = document.getElementById('new-cust'); if (nc) nc.style.display = 'none';
+  }
+};
+
+document.addEventListener('submit', e => {
+  const form = e.target.closest('form[data-form]');
+  if (!form) return;
+  e.preventDefault();
+  const kind = form.dataset.form;
+  const id = form.dataset.id;
+  const fd = new FormData(form);
+
+  if (kind === 'sale') {
+    const amount = Math.abs(toNum(fd.get('amount')));
+    if (!amount) { toast('اكتب المبلغ'); return; }
+    const type = fd.get('type') === 'credit' ? 'credit' : 'cash';
+    let customerId = null;
+    if (type === 'credit') {
+      customerId = String(fd.get('customerId') || '');
+      const newName = String(fd.get('newName') || '').trim();
+      if (!customerId && newName) {
+        const c = { id: uid(), name: newName, phone: String(fd.get('newPhone') || '').trim(), createdAt: new Date().toISOString() };
+        state.customers.push(c); customerId = c.id;
+      }
+      if (!customerId) { toast('اختار العميل أو اكتب اسمه'); return; }
+    }
+    const ts = toTs(fd.get('date') || new Date());
+    const note = String(fd.get('note') || '').trim();
+    if (id) {
+      const s = state.sales.find(x => x.id === id);
+      if (s) Object.assign(s, { amount, type, customerId: type === 'credit' ? customerId : null, note, ts });
+      toast('اتحفظ التعديل');
+    } else {
+      state.sales.push({ id: uid(), amount, type, customerId: type === 'credit' ? customerId : null, note, ts });
+      toast('تم تسجيل البيعة');
+    }
+    save(); closeSheet(); render(); return;
+  }
+
+  if (kind === 'payment') {
+    const amount = Math.abs(toNum(fd.get('amount')));
+    const customerId = form.dataset.customer;
+    if (!amount) { toast('اكتب المبلغ'); return; }
+    if (!customer(customerId)) { toast('العميل مش موجود'); return; }
+    state.payments.push({ id: uid(), customerId, amount, note: String(fd.get('note') || '').trim(), ts: toTs(fd.get('date') || new Date()) });
+    save(); closeSheet(); render(); toast('تم تسجيل الدفعة'); return;
+  }
+
+  if (kind === 'customer') {
+    const name = String(fd.get('name') || '').trim();
+    if (!name) { toast('اكتب اسم العميل'); return; }
+    const phone = String(fd.get('phone') || '').trim();
+    if (id) { const c = customer(id); if (c) { c.name = name; c.phone = phone; } toast('اتحفظ'); }
+    else { state.customers.push({ id: uid(), name, phone, createdAt: new Date().toISOString() }); toast('تمت إضافة العميل'); }
+    save(); closeSheet(); render(); return;
+  }
+
+  if (kind === 'expense') {
+    const amount = Math.abs(toNum(fd.get('amount')));
+    if (!amount) { toast('اكتب المبلغ'); return; }
+    const note = String(fd.get('note') || '').trim();
+    const ts = toTs(fd.get('date') || new Date());
+    if (id) { const x = state.expenses.find(y => y.id === id); if (x) Object.assign(x, { amount, note, ts }); toast('اتحفظ'); }
+    else { state.expenses.push({ id: uid(), amount, note, ts }); toast('تم تسجيل المصروف'); }
+    save(); closeSheet(); render(); return;
+  }
+});
+
+document.addEventListener('change', e => {
+  if (e.target.dataset && e.target.dataset.role === 'import') {
+    const f = e.target.files && e.target.files[0];
+    if (f) importFile(f);
+  }
+});
+
+/* ---------------- backup ---------------- */
+function exportBackup() {
+  const payload = { app: 'kashk-accounts', version: 1, exportedAt: new Date().toISOString(), data: state };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'kashk-backup-' + dayKeyOf(new Date().toISOString()) + '.json';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+  state.meta.lastExport = new Date().toISOString();
+  save();
+  paintSheet();
+  toast('تم تصدير النسخة');
+}
+
+function importFile(file) {
+  const r = new FileReader();
+  r.onload = () => {
+    let parsed = null;
+    try { parsed = JSON.parse(String(r.result)); } catch (err) { alert('الملف مش نسخة صحيحة'); return; }
+    const data = parsed && parsed.data ? parsed.data : parsed;
+    if (!data || !Array.isArray(data.sales)) { alert('الملف مش نسخة صحيحة'); return; }
+    if (!confirm('هيتم استبدال البيانات اللي على الجهاز بالنسخة دي. تكمل؟')) return;
+    state = normalize(data);
+    save();
+    ui.customer = null; ui.openDay = null;
+    closeSheet();
+    render();
+    toast('تم استرجاع النسخة');
+  };
+  r.readAsText(file);
+}
+
+/* ---------------- boot ---------------- */
+render();
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch(() => { });
+  });
+}
