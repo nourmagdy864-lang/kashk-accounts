@@ -55,7 +55,7 @@ header.app{
 .icon-btn svg{width:21px;height:21px}
 
 /* ---------- layout ---------- */
-main{padding:6px 16px calc(var(--nav-h) + env(safe-area-inset-bottom) + 92px)}
+main{padding:6px 16px calc(var(--nav-h) + env(safe-area-inset-bottom) + 158px)}
 .screen{display:none;animation:fade .16s ease-out}
 .screen.on{display:block}
 @keyframes fade{from{opacity:.4}to{opacity:1}}
