@@ -3,16 +3,17 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
-<title>حسابات الكشك</title>
-<meta name="theme-color" content="#07080a">
-<meta name="description" content="حسابات الكشك: مبيعات النهارده، حساب الشهر، والآجل — على جهازك.">
+<title>حساباتي</title>
+<meta name="theme-color" content="#08090b">
+<script>try{var a=localStorage.getItem("kashk.accent");if(a)document.documentElement.dataset.accent=a}catch(e){}</script>
+<meta name="description" content="حساباتي: مبيعات النهارده، حساب الشهر، والآجل — على جهازك.">
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="apple-touch-icon" href="./icon-180.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="الكشك">
-<link rel="stylesheet" href="./style.css?v=4">
+<meta name="apple-mobile-web-app-title" content="حساباتي">
+<link rel="stylesheet" href="./style.css?v=5">
 </head>
 <body>
 
@@ -20,7 +21,7 @@
   <div class="brand">
     <span class="dot"></span>
     <div>
-      <h1>حسابات الكشك</h1>
+      <h1>حساباتي</h1>
       <div class="sub" id="hdr-sub">النهارده</div>
     </div>
   </div>
@@ -28,10 +29,10 @@
   <button class="icon-btn accent" data-action="new-sale" aria-label="بيعة جديدة">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
   </button>
-  <button class="icon-btn" data-action="open-backup" aria-label="نسخة احتياطية">
+  <button class="icon-btn" data-action="open-settings" aria-label="الإعدادات">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-      <path d="M7 10l5 5 5-5"/><path d="M12 15V3"/>
+      <path d="M4 7h10M18 7h2M4 12h4M12 12h8M4 17h9M17 17h3"/>
+      <circle cx="16" cy="7" r="2.1"/><circle cx="10" cy="12" r="2.1"/><circle cx="15" cy="17" r="2.1"/>
     </svg>
   </button>
   </div>
@@ -66,6 +67,6 @@
 <div class="sheet" id="sheet" role="dialog" aria-modal="true"></div>
 <div id="toast"><span></span></div>
 
-<script src="./app.js?v=4"></script>
+<script src="./app.js?v=5"></script>
 </body>
 </html>
