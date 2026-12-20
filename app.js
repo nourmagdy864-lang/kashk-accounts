@@ -66,6 +66,49 @@ function save() {
 let state = load();
 const ui = { tab: 'today', customer: null, openDay: null, monthOffset: 0, sheet: null };
 
+/* ---------------- accent ---------------- */
+const ACCENTS = [
+  { id: 'violet', name: 'بنفسجي', color: '#7c5cff' },
+  { id: 'blue', name: 'أزرق', color: '#3b6df6' },
+  { id: 'teal', name: 'تركواز', color: '#14b8a6' },
+  { id: 'white', name: 'أبيض', color: '#e6eae8' }
+];
+const ACCENT_KEY = 'kashk.accent';
+function currentAccent() { try { return localStorage.getItem(ACCENT_KEY) || 'violet'; } catch (e) { return 'violet'; } }
+function setAccent(id) {
+  document.documentElement.dataset.accent = id;
+  try { localStorage.setItem(ACCENT_KEY, id); } catch (e) { }
+}
+
+/* count-up on totals: 240ms, skipped when the device asks for less motion */
+const shown = new Map();
+function parseMoney(txt) { return Number(String(txt).replace(/[^\d.-]/g, '')) || 0; }
+function applyCount() {
+  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const key0 = ui.tab + (ui.customer ? ':cust' : '');
+  const els = Array.prototype.slice.call(document.querySelectorAll('.hero .value .num, .stat .v'));
+  els.forEach((el, i) => {
+    const key = key0 + ':' + i;
+    const to = parseMoney(el.textContent);
+    const from = shown.has(key) ? shown.get(key) : 0;
+    shown.set(key, to);
+    if (reduce || from === to) { el.textContent = money(to); return; }
+    const t0 = performance.now(), dur = 240;
+    const ease = t => 1 - Math.pow(1 - t, 3);
+    const step = now => {
+      const p = Math.min(1, (now - t0) / dur);
+      el.textContent = money(from + (to - from) * ease(p));
+      if (p < 1) requestAnimationFrame(step); else el.textContent = money(to);
+    };
+    requestAnimationFrame(step);
+  });
+}
+
+const ART = '<svg class="empty-art" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+  + '<path d="M17 9h30v33l-5-4-5 4-5-4-5 4-5-4-5 4z" stroke-dasharray="4 4" opacity=".85"/>'
+  + '<path d="M25 21h14M25 29h9" opacity=".9"/>'
+  + '<path d="M44 44v12M38 50h12" stroke-width="2.6"/></svg>';
+
 /* ---------------- date helpers ---------------- */
 function dayKeyOf(ts) { const d = new Date(ts); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
 function todayKey() { return dayKeyOf(new Date()); }
@@ -132,7 +175,7 @@ function paintSheet() {
   else if (kind === 'payment') html += paymentSheetHTML(payload.customerId, payload.amount);
   else if (kind === 'customer') html += customerSheetHTML(payload.id);
   else if (kind === 'expense') html += expenseSheetHTML(payload.id);
-  else if (kind === 'backup') html += backupSheetHTML();
+  else if (kind === 'settings' || kind === 'backup') html += settingsSheetHTML();
   el.innerHTML = html;
   el.scrollTop = 0;
   const first = el.querySelector('input.amount, input.input');
@@ -267,11 +310,21 @@ function expenseSheetHTML(id) {
   </form>`;
 }
 
-function backupSheetHTML() {
+function settingsSheetHTML() {
   const last = state.meta && state.meta.lastExport ? fmtDayShort(state.meta.lastExport) + ' · ' + fmtTime(state.meta.lastExport) : 'لسه ما عملتش نسخة';
+  const cur = currentAccent();
   return `
-  <h3>نسخة احتياطية</h3>
-  <div class="sheet-sub">البيانات كلها محفوظة على الجهاز ده لوحده. صدّر نسخة كل فترة، ولو غيّرت موبايل استوردها.</div>
+  <h3>الإعدادات</h3>
+  <div class="sheet-sub">اللون، والنسخة الاحتياطية</div>
+  <div class="field">
+    <label>لون التطبيق</label>
+    <div class="swatch-row">
+      ${ACCENTS.map(x => `<button class="swatch ${cur === x.id ? 'on' : ''}" data-action="set-accent" data-accent="${x.id}" aria-label="${x.name}"><span style="background:${x.color}"></span></button>`).join('')}
+    </div>
+  </div>
+  <div class="divider"></div>
+  <h3 style="font-size:17px;margin-top:16px">نسخة احتياطية</h3>
+  <div class="sheet-sub">البيانات محفوظة على الجهاز ده لوحده. صدّر نسخة كل فترة، ولو غيّرت موبايل استوردها.</div>
   <div class="mini"><span>آخر نسخة</span><b>${esc(last)}</b></div>
   <div class="mini"><span>بيوع مسجلة</span><b>${state.sales.length}</b></div>
   <div class="mini"><span>عملاء آجل</span><b>${state.customers.length}</b></div>
@@ -293,7 +346,7 @@ function todayScreen() {
   const net = t.total - exp;
   const rows = salesInDay(k).slice().sort((a, b) => new Date(b.ts) - new Date(a.ts));
   return `
-  <div class="hero">
+  <div class="hero"><span class="ring"></span><span class="ring small"></span>
     <div class="label">مبيعات النهارده</div>
     <div class="value"><span class="num">${money(t.total)}</span><span class="cur">ج.م</span></div>
     <div class="sub">${esc(fmtDayShort(new Date()))} · ${t.count} ${t.count === 1 ? 'طلب' : 'طلب'}</div>
@@ -310,7 +363,7 @@ function todayScreen() {
   <section>
     <div class="sec-head"><h2>عمليات النهارده</h2><span class="hint">${rows.length ? 'اضغط للتعديل' : ''}</span></div>
     ${rows.length ? `<div class="list">${rows.map(saleRow).join('')}</div>`
-      : `<div class="empty">مفيش عمليات النهارده لسه.<br><b>سجّل أول بيعة</b> من الزرار اللي فوق.</div>`}
+      : `<div class="empty">${ART}مفيش عمليات النهارده لسه.<br><b>سجّل أول بيعة</b> من الزرار اللي فوق.</div>`}
   </section>`;
 }
 
@@ -339,7 +392,7 @@ function monthScreen() {
   for (const e of expensesInMonth(mk)) { const k = dayKeyOf(e.ts); (days[k] = days[k] || { sales: [], exp: [] }).exp.push(e); }
   const keys = Object.keys(days).sort((a, b) => b.localeCompare(a));
   return `
-  <div class="hero">
+  <div class="hero"><span class="ring"></span><span class="ring small"></span>
     <div class="label">مبيعات ${esc(monthLabel(mk))}</div>
     <div class="value"><span class="num">${money(t.total)}</span><span class="cur">ج.م</span></div>
     <div class="sub">${t.count} ${t.count === 1 ? 'طلب' : 'طلب'} · ${keys.length} يوم فيه حركة</div>
@@ -359,7 +412,7 @@ function monthScreen() {
   <section>
     <div class="sec-head"><h2>يوم بيوم</h2><span class="hint">اضغط اليوم تشوف تفاصيله</span></div>
     ${keys.length ? `<div class="list">${keys.map(k => dayRow(k, days[k])).join('')}</div>`
-      : `<div class="empty">مفيش حركة في ${esc(monthLabel(mk))}.</div>`}
+      : `<div class="empty">${ART}مفيش حركة في ${esc(monthLabel(mk))}.</div>`}
   </section>`;
 }
 
@@ -388,7 +441,7 @@ function creditScreen() {
   const total = totalOutstanding();
   const owing = custs.filter(c => balanceOf(c.id) > 0);
   return `
-  <div class="hero">
+  <div class="hero"><span class="ring"></span><span class="ring small"></span>
     <div class="label">إجمالي الآجل عند الناس</div>
     <div class="value"><span class="num">${money(total)}</span><span class="cur">ج.م</span></div>
     <div class="sub">${owing.length} عميل عليهم فلوس من ${custs.length}</div>
@@ -407,7 +460,7 @@ function creditScreen() {
         <span class="amt ${bal > 0 ? 'pos' : 'neg'}">${money(bal)}</span>
         <span class="chev">${CHEV}</span>
       </button>`;
-    }).join('')}</div>` : `<div class="empty">مفيش عملاء آجل لسه.<br><b>ضيف عميل</b> أول ما تبيع لحد بالآجل.</div>`}
+    }).join('')}</div>` : `<div class="empty">${ART}مفيش عملاء آجل لسه.<br><b>ضيف عميل</b> أول ما تبيع لحد بالآجل.</div>`}
   </section>`;
 }
 
@@ -429,7 +482,7 @@ function customerScreen(id) {
     </span>
     <button class="icon-btn" data-action="edit-customer" data-id="${c.id}" aria-label="تعديل"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>
   </div>
-  <div class="hero" style="margin-top:14px">
+  <div class="hero" style="margin-top:14px"><span class="ring"></span><span class="ring small"></span>
     <div class="label">${bal > 0 ? 'عليه آجل' : 'حسابه مسدد'}</div>
     <div class="value"><span class="num">${money(bal)}</span><span class="cur">ج.م</span></div>
     <div class="sub">${hist.length} حركة على الحساب</div>
@@ -448,7 +501,7 @@ function customerScreen(id) {
         <span class="t2">${esc(fmtDayShort(h.ts) + ' · ' + fmtTime(h.ts))}${h.note ? ' · ' + esc(h.note) : ''}</span>
       </span>
       <span class="amt ${h.kind === 'sale' ? 'pos' : 'neg'}">${h.kind === 'sale' ? '+' : '−'}${money(h.amount)}</span>
-    </div>`).join('')}</div>` : `<div class="empty">مفيش حركة على الحساب.</div>`}
+    </div>`).join('')}</div>` : `<div class="empty">${ART}مفيش حركة على الحساب.</div>`}
   </section>`;
 }
 
@@ -458,7 +511,7 @@ function expensesScreen() {
   const month = sum(expensesInMonth(mk));
   const list = expensesInMonth(mk).slice().sort((a, b) => new Date(b.ts) - new Date(a.ts));
   return `
-  <div class="hero">
+  <div class="hero"><span class="ring"></span><span class="ring small"></span>
     <div class="label">مصاريف ${esc(monthLabel(mk))}</div>
     <div class="value"><span class="num">${money(month)}</span><span class="cur">ج.م</span></div>
     <div class="sub">النهارده: ${money(today)} ج.م</div>
@@ -472,7 +525,7 @@ function expensesScreen() {
         <span class="t2">${esc(fmtDayShort(e.ts) + ' · ' + fmtTime(e.ts))}</span>
       </span>
       <span class="amt neg">${money(e.amount)}</span>
-    </button>`).join('')}</div>` : `<div class="empty">مفيش مصاريف الشهر ده.</div>`}
+    </button>`).join('')}</div>` : `<div class="empty">${ART}مفيش مصاريف الشهر ده.</div>`}
   </section>`;
 }
 
@@ -485,6 +538,7 @@ function render() {
   else if (ui.tab === 'credit') html = creditScreen();
   else html = expensesScreen();
   view.innerHTML = `<div class="screen on">${html}</div>`;
+  applyCount();
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === ui.tab));
   const sub = document.getElementById('hdr-sub');
   sub.textContent = ui.tab === 'today' ? 'النهارده' : ui.tab === 'month' ? monthLabel(currentMonthKey()) : ui.tab === 'credit' ? 'الآجل' : 'مصاريف';
@@ -547,7 +601,8 @@ document.addEventListener('click', e => {
   if (a === 'toggle-day') { ui.openDay = ui.openDay === el.dataset.key ? null : el.dataset.key; render(); return; }
   if (a === 'month-prev') { ui.monthOffset -= 1; ui.openDay = null; render(); return; }
   if (a === 'month-next') { if (ui.monthOffset < 0) { ui.monthOffset += 1; ui.openDay = null; render(); } return; }
-  if (a === 'open-backup') { openSheet('backup', {}); return; }
+  if (a === 'open-backup' || a === 'open-settings') { openSheet('settings', {}); return; }
+  if (a === 'set-accent') { setAccent(el.dataset.accent); paintSheet(); return; }
   if (a === 'export') { exportBackup(); return; }
 });
 
