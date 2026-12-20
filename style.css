@@ -236,6 +236,16 @@ nav.tabs button.on{color:var(--accent-bright);background:rgba(var(--accent-rgb),
 .swatch.on{border-color:rgba(var(--accent-rgb),.6);background:rgba(var(--accent-rgb),.10)}
 .swatch:active{transform:scale(.96)}
 
+/* ---------- update bar ---------- */
+.update-bar{
+  position:fixed;z-index:55;inset-inline:14px;bottom:calc(var(--nav-h) + env(safe-area-inset-bottom) + 12px);
+  min-height:50px;border-radius:14px;
+  background:linear-gradient(180deg,var(--accent-bright),var(--accent));color:var(--accent-ink);
+  font-weight:800;font-size:15px;border:1px solid rgba(0,0,0,.18);
+  box-shadow:0 12px 30px -14px rgba(var(--accent-rgb),.9);
+  animation:rise 180ms ease;
+}
+
 /* ---------- toast ---------- */
 #toast{
   position:fixed;z-index:60;inset-inline:0;bottom:calc(var(--nav-h) + env(safe-area-inset-bottom) + 24px);
