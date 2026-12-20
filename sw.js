@@ -1,10 +1,10 @@
 /* حساباتي — offline shell with self-updating cache */
-const CACHE = 'kashk-v6';
+const CACHE = 'kashk-v7';
 const ASSETS = [
   './',
   './index.html',
-  './style.css?v=6',
-  './app.js?v=6',
+  './style.css?v=7',
+  './app.js?v=7',
   './manifest.webmanifest',
   './icon-180.png',
   './icon-192.png',
@@ -26,11 +26,8 @@ self.addEventListener('activate', e => {
     const keys = await caches.keys();
     await Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)));
     await self.clients.claim();
-    // pages that are still running the previous build get reloaded onto this one
-    try {
-      const clients = await self.clients.matchAll({ type: 'window' });
-      await Promise.all(clients.map(c => c.navigate(c.url).catch(() => {})));
-    } catch (err) { }
+    // no client navigation here on purpose: a page reloads itself when it sees
+    // a new controller (see app.js), so a mid-deploy cache mix cannot loop.
   })());
 });
 
