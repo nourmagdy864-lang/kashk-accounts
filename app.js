@@ -427,7 +427,7 @@ function customerScreen(id) {
       <span class="nm" style="display:block">${esc(c.name)}</span>
       ${c.phone ? `<a class="ph" href="tel:${esc(c.phone)}" style="color:inherit;text-decoration:none;display:block">${esc(c.phone)}</a>` : ''}
     </span>
-    <button class="icon-btn" data-action="edit-customer" data-id="${c.id}" aria-label="تعديل">✎</button>
+    <button class="icon-btn" data-action="edit-customer" data-id="${c.id}" aria-label="تعديل"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>
   </div>
   <div class="hero" style="margin-top:14px">
     <div class="label">${bal > 0 ? 'عليه آجل' : 'حسابه مسدد'}</div>
