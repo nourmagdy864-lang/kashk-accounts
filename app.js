@@ -275,6 +275,7 @@ function paintSheet() {
   else if (kind === 'expense') html += expenseSheetHTML(payload.id);
   else if (kind === 'settings' || kind === 'backup') html += settingsSheetHTML();
   else if (kind === 'text') html += textSheetHTML(payload.text || '');
+  else if (kind === 'paste') html += pasteSheetHTML();
   el.innerHTML = html;
   el.scrollTop = 0;
   const first = el.querySelector('input.amount, input.input');
@@ -418,6 +419,7 @@ function isIOS() {
   return /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 }
 function isStandalone() {
+  try { if (window.KashkAndroid) return true; } catch (e) { }
   try { if (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) return true; } catch (e) { }
   return window.navigator.standalone === true;
 }
@@ -553,6 +555,7 @@ function settingsSheetHTML() {
     <label class="btn" for="f-import" style="cursor:pointer">استيراد نسخة من ملف</label>
     <input id="f-import" type="file" accept="application/json,.json" style="display:none" data-role="import">
     <button class="btn ghost" type="button" data-action="show-json">عرض البيانات كنص</button>
+    <button class="btn ghost" type="button" data-action="show-paste">استيراد من نص (نسخ ولصق)</button>
   </div>
   <div class="divider"></div>
   <h3 class="sh-h">نسخ محفوظة على الجهاز</h3>
@@ -880,6 +883,23 @@ document.addEventListener('click', e => {
   }
   if (a === 'copy-link') { copyLink(); return; }
   if (a === 'copy-diag') { copyText(diagText()); return; }
+  if (a === 'show-paste') { openSheet('paste', {}); return; }
+  if (a === 'import-text') {
+    const ta = document.querySelector('[data-role=paste]');
+    if (!ta) return;
+    let parsed = null;
+    try { parsed = JSON.parse(ta.value.trim()); } catch (e) { toast('النص مش نسخة صحيحة'); return; }
+    const data = parsed && parsed.data ? parsed.data : parsed;
+    if (!data || !Array.isArray(data.sales)) { toast('النص مش نسخة صحيحة'); return; }
+    if (!confirm('هيتم استبدال البيانات اللي على الجهاز بالنص ده (' + stateCount(normalize(data)) + ' حركة). تكمل؟')) return;
+    snapshot('before');
+    state = normalize(data);
+    save();
+    ui.customer = null; ui.openDay = null;
+    closeSheet(); render();
+    toast('تم استرجاع النسخة');
+    return;
+  }
   if (a === 'dismiss-hint') {
     try { localStorage.setItem(HINT_KEY, 'off'); } catch (e) { }
     render();
@@ -1008,7 +1028,14 @@ document.addEventListener('change', e => {
 });
 
 /* ---------------- backup ---------------- */
+let lastSavedPath = '';
 function download(filename, text, mime) {
+  try {
+    if (window.KashkAndroid && window.KashkAndroid.saveFile) {
+      const p = window.KashkAndroid.saveFile(filename, mime || 'application/octet-stream', text);
+      if (p) { lastSavedPath = p; return true; }
+    }
+  } catch (e) { }
   try {
     const blob = new Blob([text], { type: mime || 'application/octet-stream' });
     const url = URL.createObjectURL(blob);
@@ -1031,6 +1058,16 @@ function textSheetHTML(text) {
 }
 function showJsonSheet(text) { openSheet('text', { text }); }
 
+function pasteSheetHTML() {
+  return `<h3>استيراد من نص</h3>
+  <div class="sheet-sub">الصق هنا النص اللي نسخته من النسخة التانية (الإعدادات → عرض البيانات كنص → انسخ).</div>
+  <textarea class="input json-box" rows="8" data-role="paste" placeholder='{"app":"kashk-accounts", ...}'></textarea>
+  <div class="sheet-actions">
+    <button class="btn primary" type="button" data-action="import-text">استورد</button>
+    <button class="btn ghost" type="button" data-action="close-sheet">قفل</button>
+  </div>`;
+}
+
 function exportBackup() {
   const payload = { app: 'kashk-accounts', version: 1, exportedAt: new Date().toISOString(), data: state };
   const json = JSON.stringify(payload, null, 2);
@@ -1039,7 +1076,7 @@ function exportBackup() {
   state.meta.lastExport = new Date().toISOString();
   save();
   paintSheet();
-  toast('تم تصدير النسخة');
+  toast(lastSavedPath ? 'اتحفظ في ' + lastSavedPath : 'تم تصدير النسخة');
 }
 
 function exportCSV() {
