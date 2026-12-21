@@ -463,6 +463,28 @@ function installBlockHTML() {
   return `<div class="note">من كروم: دوس على <b>⋮</b> فوق على اليمين واختار <b>تثبيت التطبيق</b> (أو <b>إضافة إلى الشاشة الرئيسية</b>). متعملش «اختصار» — الاختصار بيطلع بعلامة المتصفح على الأيقونة.</div>`;
 }
 
+function diagText() {
+  return [
+    'حساباتي ' + APP_VERSION,
+    'الوضع: ' + (isStandalone() ? 'تطبيق مثبت' : 'متصفح'),
+    'داخل تطبيق تاني: ' + (isInApp() ? appNameOf() : 'لأ'),
+    'المتصفح: ' + (navigator.userAgent || '')
+  ].join(' | ');
+}
+function copyText(text) {
+  const done = () => toast('اتنسخ');
+  const fallback = () => {
+    const t = document.createElement('textarea');
+    t.value = text; t.setAttribute('readonly', '');
+    t.style.position = 'fixed'; t.style.opacity = '0';
+    document.body.appendChild(t); t.select();
+    try { document.execCommand('copy'); done(); } catch (e) { alert(text); }
+    t.remove();
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done).catch(fallback);
+  else fallback();
+}
+
 function copyLink() {
   const url = location.href;
   const done = () => toast('اتنسخ الرابط');
@@ -539,7 +561,8 @@ function settingsSheetHTML() {
     <button class="btn ghost" type="button" data-action="close-sheet">قفل</button>
   </div>
   <p class="note">الاستيراد بيستبدل اللي على الجهاز بالنسخة اللي في الملف — وبيحفظ نسخة من اللي موجود قبل الاستبدال.</p>
-  <div class="diag">${isStandalone() ? 'مفتوح كتطبيق مثبت' : 'مفتوح في المتصفح'} · ${stateCount(state)} حركة · ${Math.max(1, Math.round(bytes / 1024))} كيلو · إصدار ${APP_VERSION}</div>`;
+  <div class="diag">${isStandalone() ? 'مفتوح كتطبيق مثبت' : 'مفتوح في المتصفح'} · ${stateCount(state)} حركة · ${Math.max(1, Math.round(bytes / 1024))} كيلو · إصدار ${APP_VERSION}</div>
+  <button class="diag-btn" type="button" data-action="copy-diag">انسخ معلومات الجهاز</button>`;
 }
 
 /* ---------------- screens ---------------- */
@@ -853,6 +876,7 @@ document.addEventListener('click', e => {
     return;
   }
   if (a === 'copy-link') { copyLink(); return; }
+  if (a === 'copy-diag') { copyText(diagText()); return; }
   if (a === 'dismiss-hint') {
     try { localStorage.setItem(HINT_KEY, 'off'); } catch (e) { }
     render();
