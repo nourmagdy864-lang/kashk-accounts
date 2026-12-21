@@ -54,13 +54,103 @@ function normalize(d) {
   return s;
 }
 
+/* ---- storage: localStorage is the truth, IndexedDB mirrors it, snapshots keep history ----
+   Three layers so his numbers survive: a wiped localStorage, a wrong import, a deleted entry. */
+const SNAP_KEY = 'kashk.snapshots.v1';
+const SNAP_MAX = 8;
+let snapDoneThisSession = false;
+let bootDone = false;
+
 function load() {
   try { const raw = localStorage.getItem(KEY); return raw ? normalize(JSON.parse(raw)) : blank(); }
   catch (e) { return blank(); }
 }
+function clone(o) { try { return JSON.parse(JSON.stringify(o)); } catch (e) { return o; } }
+function isEmptyState(s) {
+  return !s || (!s.sales.length && !s.customers.length && !s.payments.length && !s.expenses.length);
+}
+function stateCount(s) {
+  if (!s) return 0;
+  return (s.sales || []).length + (s.customers || []).length + (s.expenses || []).length + (s.payments || []).length;
+}
+
+/* --- IndexedDB mirror --- */
+const IDB_NAME = 'kashk-db', IDB_STORE = 'state';
+function idbOpen() {
+  return new Promise((res, rej) => {
+    try {
+      const r = indexedDB.open(IDB_NAME, 1);
+      r.onupgradeneeded = () => { const db = r.result; if (!db.objectStoreNames.contains(IDB_STORE)) db.createObjectStore(IDB_STORE); };
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => rej(r.error || new Error('idb'));
+      r.onblocked = () => rej(new Error('blocked'));
+    } catch (e) { rej(e); }
+  });
+}
+function idbPut(v) {
+  if (!window.indexedDB) return Promise.resolve(false);
+  return idbOpen().then(db => new Promise((res, rej) => {
+    const tx = db.transaction(IDB_STORE, 'readwrite');
+    tx.objectStore(IDB_STORE).put(v, 'current');
+    tx.oncomplete = () => { db.close(); res(true); };
+    tx.onerror = () => { db.close(); rej(tx.error); };
+  })).catch(() => false);
+}
+function idbGet() {
+  if (!window.indexedDB) return Promise.resolve(null);
+  return idbOpen().then(db => new Promise((res, rej) => {
+    const tx = db.transaction(IDB_STORE, 'readonly');
+    const rq = tx.objectStore(IDB_STORE).get('current');
+    rq.onsuccess = () => { const v = rq.result || null; db.close(); res(v); };
+    rq.onerror = () => { db.close(); rej(rq.error); };
+  })).catch(() => null);
+}
+
+/* --- rolling snapshots on the device --- */
+function readSnaps() {
+  try { const a = JSON.parse(localStorage.getItem(SNAP_KEY) || '[]'); return Array.isArray(a) ? a : []; }
+  catch (e) { return []; }
+}
+function writeSnaps(list) {
+  for (const t of [list, list.slice(0, 4), list.slice(0, 2)]) {
+    try { localStorage.setItem(SNAP_KEY, JSON.stringify(t)); return true; } catch (e) { }
+  }
+  return false;
+}
+function snapshot(reason) {
+  if (!state || isEmptyState(state)) return false;
+  const list = readSnaps();
+  const sig = JSON.stringify(state);
+  if (list[0] && list[0].sig === sig) return false;
+  const day = dayKeyOf(new Date().toISOString());
+  if (reason === 'auto' && list.some(x => x.reason === 'auto' && x.day === day)) return false;
+  list.unshift({ id: uid(), at: new Date().toISOString(), day, reason: reason || 'auto', counts: stateCount(state), sig, data: clone(state) });
+  return writeSnaps(list.slice(0, SNAP_MAX));
+}
+
+/* --- any other kashk key on this origin: a renamed key must never hide his numbers --- */
+function scanOldKeys() {
+  let best = null;
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!k || k === KEY || k === SNAP_KEY || k === ACCENT_KEY || k.indexOf('kashk') === -1) continue;
+      try {
+        const v = JSON.parse(localStorage.getItem(k));
+        const d = v && v.data ? v.data : v;
+        if (d && Array.isArray(d.sales) && stateCount(d) > 0 && (!best || stateCount(d) > stateCount(best.data))) best = { data: d, key: k };
+      } catch (e) { }
+    }
+  } catch (e) { }
+  return best;
+}
+
 function save() {
   try { localStorage.setItem(KEY, JSON.stringify(state)); }
   catch (e) { toast('مش قادر يحفظ على الجهاز'); }
+  idbPut(clone(state));
+  if (!bootDone || snapDoneThisSession) return;
+  if (!isEmptyState(state) && snapshot('auto')) snapDoneThisSession = true;
 }
 
 let state = load();
@@ -176,6 +266,7 @@ function paintSheet() {
   else if (kind === 'customer') html += customerSheetHTML(payload.id);
   else if (kind === 'expense') html += expenseSheetHTML(payload.id);
   else if (kind === 'settings' || kind === 'backup') html += settingsSheetHTML();
+  else if (kind === 'text') html += textSheetHTML(payload.text || '');
   el.innerHTML = html;
   el.scrollTop = 0;
   const first = el.querySelector('input.amount, input.input');
@@ -310,12 +401,82 @@ function expenseSheetHTML(id) {
   </form>`;
 }
 
+/* ---------------- install / environment ---------------- */
+const APP_VERSION = (document.querySelector('meta[name="app-version"]') || {}).content || '';
+let deferredPrompt = null;
+
+function isIOS() {
+  const ua = navigator.userAgent || '';
+  return /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+}
+function isStandalone() {
+  try { if (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) return true; } catch (e) { }
+  return window.navigator.standalone === true;
+}
+function isInApp() {
+  const ua = navigator.userAgent || '';
+  if (/(FBAN|FBAV|Instagram|WhatsApp|Line\/|Telegram|Snapchat|TikTok|MicroMessenger)/i.test(ua)) return true;
+  if (/; wv\)/.test(ua)) return true;
+  if (isIOS() && !/Safari|CriOS|FxiOS|EdgiOS/.test(ua)) return true;
+  return false;
+}
+function appNameOf() {
+  const ua = navigator.userAgent || '';
+  if (/WhatsApp/i.test(ua)) return 'واتساب';
+  if (/Instagram/i.test(ua)) return 'إنستجرام';
+  if (/FBAN|FBAV/i.test(ua)) return 'فيسبوك';
+  if (/Telegram/i.test(ua)) return 'تليجرام';
+  if (/TikTok/i.test(ua)) return 'تيك توك';
+  if (/Snapchat/i.test(ua)) return 'سناب';
+  return 'تطبيق تاني';
+}
+
+function installBlockHTML() {
+  if (isStandalone()) return `<div class="mini"><span>التطبيق</span><b>متثبت على الشاشة الرئيسية ✓</b></div>`;
+  if (isInApp()) return `<div class="warn-box">انت فاتح الرابط جوه ${esc(appNameOf())}، والمتصفح ده مش بيثبّت تطبيقات وممكن يمسح البيانات لوحده. افتح الرابط من سفاري أو كروم الأول.<button class="btn sm" type="button" data-action="copy-link">انسخ الرابط</button></div>`;
+  if (deferredPrompt) return `<button class="btn primary" type="button" data-action="install">ثبّت التطبيق على الشاشة الرئيسية</button><div class="note">بعد التثبيت افتحه من الأيقونة دايمًا، ومتشغّلوش من لينك جوه تطبيق تاني.</div>`;
+  if (isIOS()) return `<div class="note">على الآيفون: افتح الرابط في <b>سفاري</b>، اضغط زرار المشاركة <b>⬆︎</b> تحت، وبعدين <b>إضافة إلى الشاشة الرئيسية</b>. من جوه واتساب أو إنستجرام مش هينفع.</div>`;
+  return `<div class="note">من قائمة المتصفح (⋮) اختار <b>تثبيت التطبيق</b> أو <b>إضافة إلى الشاشة الرئيسية</b>.</div>`;
+}
+
+function copyLink() {
+  const url = location.href;
+  const done = () => toast('اتنسخ الرابط');
+  const fallback = () => {
+    const t = document.createElement('textarea');
+    t.value = url; t.setAttribute('readonly', '');
+    t.style.position = 'fixed'; t.style.opacity = '0';
+    document.body.appendChild(t); t.select();
+    try { document.execCommand('copy'); done(); } catch (e) { alert(url); }
+    t.remove();
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(url).then(done).catch(fallback);
+  } else fallback();
+}
+
+function renderIawBar() {
+  if (!isInApp() || isStandalone()) return;
+  try { if (sessionStorage.getItem('kashk.iaw.dismissed') === '1') return; } catch (e) { }
+  if (document.getElementById('iaw-bar')) return;
+  const d = document.createElement('div');
+  d.id = 'iaw-bar';
+  d.className = 'iaw-bar';
+  d.innerHTML = `<span>انت جوه ${esc(appNameOf())} — التثبيت والبيانات مش مضمونين هنا. افتح الرابط من سفاري أو كروم.</span>` +
+    `<button class="btn sm" type="button" data-action="copy-link">انسخ الرابط</button>` +
+    `<button class="iaw-x" type="button" data-action="dismiss-iaw" aria-label="قفل">×</button>`;
+  document.body.appendChild(d);
+}
+
 function settingsSheetHTML() {
   const last = state.meta && state.meta.lastExport ? fmtDayShort(state.meta.lastExport) + ' · ' + fmtTime(state.meta.lastExport) : 'لسه ما عملتش نسخة';
   const cur = currentAccent();
+  const snaps = readSnaps();
+  let bytes = 0;
+  try { bytes = (localStorage.getItem(KEY) || '').length; } catch (e) { }
   return `
   <h3>الإعدادات</h3>
-  <div class="sheet-sub">اللون، والنسخة الاحتياطية</div>
+  <div class="sheet-sub">اللون، والتثبيت، والنسخة الاحتياطية</div>
   <div class="field">
     <label>لون التطبيق</label>
     <div class="swatch-row">
@@ -323,7 +484,10 @@ function settingsSheetHTML() {
     </div>
   </div>
   <div class="divider"></div>
-  <h3 style="font-size:17px;margin-top:16px">نسخة احتياطية</h3>
+  <h3 class="sh-h">التطبيق على الشاشة الرئيسية</h3>
+  ${installBlockHTML()}
+  <div class="divider"></div>
+  <h3 class="sh-h">نسخة احتياطية</h3>
   <div class="sheet-sub">البيانات محفوظة على الجهاز ده لوحده. صدّر نسخة كل فترة، ولو غيّرت موبايل استوردها.</div>
   <div class="mini"><span>آخر نسخة</span><b>${esc(last)}</b></div>
   <div class="mini"><span>بيوع مسجلة</span><b>${state.sales.length}</b></div>
@@ -331,11 +495,25 @@ function settingsSheetHTML() {
   <div class="mini"><span>مصاريف</span><b>${state.expenses.length}</b></div>
   <div class="sheet-actions">
     <button class="btn primary" type="button" data-action="export">تصدير نسخة (ملف)</button>
+    <button class="btn" type="button" data-action="export-csv">تصدير جدول (CSV)</button>
     <label class="btn" for="f-import" style="cursor:pointer">استيراد نسخة من ملف</label>
     <input id="f-import" type="file" accept="application/json,.json" style="display:none" data-role="import">
+    <button class="btn ghost" type="button" data-action="show-json">عرض البيانات كنص</button>
+  </div>
+  <div class="divider"></div>
+  <h3 class="sh-h">نسخ محفوظة على الجهاز</h3>
+  <div class="sheet-sub">التطبيق بيحفظ نسخة لوحده أول ما تسجل حركة في اليوم، وكمان قبل أي حذف أو استيراد.</div>
+  ${snaps.length ? snaps.slice(0, 5).map(s => `
+    <div class="snap">
+      <div class="snap-info"><b>${esc(fmtDayShort(s.at) + ' · ' + fmtTime(s.at))}</b><span>${s.counts} حركة · ${s.reason === 'before' ? 'قبل تعديل' : s.reason === 'manual' ? 'يدوي' : 'تلقائي'}</span></div>
+      <button class="btn sm" type="button" data-action="restore-snap" data-id="${s.id}">استرجاع</button>
+    </div>`).join('') : `<div class="note">لسه مفيش نسخ محفوظة.</div>`}
+  <div class="sheet-actions">
+    <button class="btn" type="button" data-action="snap-now">اعمل نسخة دلوقتي</button>
     <button class="btn ghost" type="button" data-action="close-sheet">قفل</button>
   </div>
-  <p class="note">الاستيراد بيستبدل اللي على الجهاز بالنسخة اللي في الملف.</p>`;
+  <p class="note">الاستيراد بيستبدل اللي على الجهاز بالنسخة اللي في الملف — وبيحفظ نسخة من اللي موجود قبل الاستبدال.</p>
+  <div class="diag">${isStandalone() ? 'مفتوح كتطبيق مثبت' : 'مفتوح في المتصفح'} · ${stateCount(state)} حركة · ${Math.max(1, Math.round(bytes / 1024))} كيلو · إصدار ${APP_VERSION}</div>`;
 }
 
 /* ---------------- screens ---------------- */
@@ -572,6 +750,7 @@ document.addEventListener('click', e => {
   }
   if (a === 'del-sale') {
     if (!confirm('تحذف البيعة دي؟')) return;
+    snapshot('before');
     state.sales = state.sales.filter(s => s.id !== id);
     save(); closeSheet(); render(); toast('اتحذفت');
     return;
@@ -585,6 +764,7 @@ document.addEventListener('click', e => {
     const bal = balanceOf(id);
     if (bal <= 0) return;
     if (!confirm(`تسوية كاملة: ${money(bal)} ج.م دفعة من ${customerName(id)}؟`)) return;
+    snapshot('before');
     state.payments.push({ id: uid(), customerId: id, amount: bal, note: 'تسوية كاملة', ts: new Date().toISOString() });
     save(); render(); toast('تمت التسوية');
     return;
@@ -594,6 +774,7 @@ document.addEventListener('click', e => {
   if (a === 'edit-expense') { openSheet('expense', { id }); return; }
   if (a === 'del-expense') {
     if (!confirm('تحذف المصروف ده؟')) return;
+    snapshot('before');
     state.expenses = state.expenses.filter(x => x.id !== id);
     save(); closeSheet(); render(); toast('اتحذف');
     return;
@@ -604,6 +785,49 @@ document.addEventListener('click', e => {
   if (a === 'open-backup' || a === 'open-settings') { openSheet('settings', {}); return; }
   if (a === 'set-accent') { setAccent(el.dataset.accent); paintSheet(); return; }
   if (a === 'export') { exportBackup(); return; }
+  if (a === 'export-csv') { exportCSV(); return; }
+  if (a === 'show-json') { showJsonSheet(JSON.stringify({ app: 'kashk-accounts', version: 1, exportedAt: new Date().toISOString(), data: state }, null, 2)); return; }
+  if (a === 'copy-json') {
+    const ta = document.querySelector('[data-role="json-text"]');
+    if (ta) {
+      ta.focus(); ta.select();
+      const ok = (() => { try { return document.execCommand('copy'); } catch (e) { return false; } })();
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(ta.value).catch(() => { });
+      toast(ok ? 'اتنسخ' : 'حدّد النص وانسخه');
+    }
+    return;
+  }
+  if (a === 'copy-link') { copyLink(); return; }
+  if (a === 'dismiss-iaw') {
+    try { sessionStorage.setItem('kashk.iaw.dismissed', '1'); } catch (e) { }
+    const bar = document.getElementById('iaw-bar'); if (bar) bar.remove();
+    return;
+  }
+  if (a === 'install') {
+    if (deferredPrompt) {
+      deferredPrompt.prompt();
+      deferredPrompt.userChoice.then(() => { deferredPrompt = null; paintSheet(); }).catch(() => { });
+    }
+    return;
+  }
+  if (a === 'snap-now') {
+    const ok = snapshot('manual');
+    paintSheet();
+    toast(ok ? 'اتحفظت نسخة' : 'مفيش جديد يتحفظ');
+    return;
+  }
+  if (a === 'restore-snap') {
+    const s = readSnaps().find(x => x.id === id);
+    if (!s || !s.data) { toast('النسخة مش موجودة'); return; }
+    if (!confirm('هترجع البيانات لنسخة ' + fmtDayShort(s.at) + ' · ' + fmtTime(s.at) + ' (' + s.counts + ' حركة). اللي اتسجل بعد كده هيختفي. تكمل؟')) return;
+    snapshot('before');
+    state = normalize(s.data);
+    save();
+    ui.customer = null; ui.openDay = null;
+    closeSheet(); render();
+    toast('رجعت النسخة');
+    return;
+  }
 });
 
 /* credit-sale prefill needs type=credit + customer selected */
@@ -692,21 +916,56 @@ document.addEventListener('change', e => {
 });
 
 /* ---------------- backup ---------------- */
+function download(filename, text, mime) {
+  try {
+    const blob = new Blob([text], { type: mime || 'application/octet-stream' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = filename; a.rel = 'noopener';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    return true;
+  } catch (e) { return false; }
+}
+
+function textSheetHTML(text) {
+  return `<h3>البيانات كنص</h3>
+  <div class="sheet-sub">حدّد الكل وانسخه، أو احفظه في ملاحظة. ترجّعه بعدين بالاستيراد.</div>
+  <textarea class="input json-box" readonly rows="10" data-role="json-text">${esc(text)}</textarea>
+  <div class="sheet-actions">
+    <button class="btn primary" type="button" data-action="copy-json">انسخ</button>
+    <button class="btn ghost" type="button" data-action="close-sheet">قفل</button>
+  </div>`;
+}
+function showJsonSheet(text) { openSheet('text', { text }); }
+
 function exportBackup() {
   const payload = { app: 'kashk-accounts', version: 1, exportedAt: new Date().toISOString(), data: state };
-  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = 'kashk-backup-' + dayKeyOf(new Date().toISOString()) + '.json';
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 5000);
+  const json = JSON.stringify(payload, null, 2);
+  const name = 'kashk-backup-' + dayKeyOf(new Date().toISOString()) + '.json';
+  if (!download(name, json, 'application/json')) { showJsonSheet(json); return; }
   state.meta.lastExport = new Date().toISOString();
   save();
   paintSheet();
   toast('تم تصدير النسخة');
+}
+
+function exportCSV() {
+  const rows = [['النوع', 'التاريخ', 'المبلغ', 'التفاصيل']];
+  const when = ts => fmtDayShort(ts) + ' ' + fmtTime(ts);
+  state.sales.slice().sort((a, b) => new Date(a.ts) - new Date(b.ts)).forEach(s => {
+    rows.push([s.type === 'credit' ? 'بيعة آجل' : 'بيعة كاش', when(s.ts), s.amount, (s.type === 'credit' ? customerName(s.customerId) + ' — ' : '') + (s.note || '')]);
+  });
+  state.payments.slice().sort((a, b) => new Date(a.ts) - new Date(b.ts)).forEach(p => {
+    rows.push(['دفعة', when(p.ts), p.amount, customerName(p.customerId) + (p.note ? ' — ' + p.note : '')]);
+  });
+  state.expenses.slice().sort((a, b) => new Date(a.ts) - new Date(b.ts)).forEach(x => {
+    rows.push(['مصروف', when(x.ts), x.amount, x.note || '']);
+  });
+  const csv = '\ufeff' + rows.map(r => r.map(c => '"' + String(c).replace(/"/g, '""') + '"').join(',')).join('\r\n');
+  const name = 'kashk-' + dayKeyOf(new Date().toISOString()) + '.csv';
+  if (!download(name, csv, 'text/csv;charset=utf-8')) { showJsonSheet(csv); return; }
+  toast('تم تصدير الجدول');
 }
 
 function importFile(file) {
@@ -716,7 +975,9 @@ function importFile(file) {
     try { parsed = JSON.parse(String(r.result)); } catch (err) { alert('الملف مش نسخة صحيحة'); return; }
     const data = parsed && parsed.data ? parsed.data : parsed;
     if (!data || !Array.isArray(data.sales)) { alert('الملف مش نسخة صحيحة'); return; }
-    if (!confirm('هيتم استبدال البيانات اللي على الجهاز بالنسخة دي. تكمل؟')) return;
+    const n = stateCount(normalize(data));
+    if (!confirm('هيتم استبدال البيانات اللي على الجهاز بالنسخة دي (' + n + ' حركة). تكمل؟')) return;
+    snapshot('before');
     state = normalize(data);
     save();
     ui.customer = null; ui.openDay = null;
@@ -729,6 +990,44 @@ function importFile(file) {
 
 /* ---------------- boot ---------------- */
 render();
+
+/* nothing on screen? look for his numbers before showing an empty app */
+async function recoverIfEmpty() {
+  if (!isEmptyState(state)) return;
+  const old = scanOldKeys();
+  if (old) {
+    state = normalize(old.data);
+    save(); render();
+    toast('رجّعت بياناتك القديمة');
+    return;
+  }
+  const mirror = await idbGet();
+  if (mirror && !isEmptyState(normalize(mirror))) {
+    state = normalize(mirror);
+    save(); render();
+    toast('رجّعت بياناتك من نسخة الجهاز');
+    return;
+  }
+  const s = readSnaps().find(x => x.data && !isEmptyState(normalize(x.data)));
+  if (s) {
+    state = normalize(s.data);
+    save(); render();
+    toast('رجّعت آخر نسخة محفوظة');
+  }
+}
+recoverIfEmpty().then(() => { bootDone = true; });
+renderIawBar();
+
+window.addEventListener('beforeinstallprompt', e => {
+  e.preventDefault();
+  deferredPrompt = e;
+  if (ui.sheet && (ui.sheet.kind === 'settings' || ui.sheet.kind === 'backup')) paintSheet();
+});
+window.addEventListener('appinstalled', () => {
+  deferredPrompt = null;
+  if (ui.sheet && (ui.sheet.kind === 'settings' || ui.sheet.kind === 'backup')) paintSheet();
+  toast('اتثبت على الشاشة الرئيسية');
+});
 
 let lastReload = 0;
 function showUpdateBar() {
