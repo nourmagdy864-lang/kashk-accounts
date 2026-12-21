@@ -304,3 +304,13 @@ nav.tabs button.on{color:var(--accent-bright);background:rgba(var(--accent-rgb),
 .iaw-bar span{flex:1 1 100%;min-width:0}
 .iaw-bar .btn{min-height:38px;padding:6px 14px;font-size:13px;flex:0 0 auto}
 .iaw-x{margin-inline-start:auto;color:var(--muted);font-size:22px;line-height:1;padding:2px 8px}
+
+/* ---------- first-run install card ---------- */
+.install-card{
+  position:relative;margin:2px 0 12px;padding:14px 40px 14px 14px;border-radius:18px;
+  background:linear-gradient(180deg,rgba(var(--accent-rgb),.10),rgba(var(--accent-rgb),.04));
+  border:1px solid rgba(var(--accent-rgb),.26);font-size:13px;line-height:1.65;color:var(--text);
+}
+.install-card b{color:var(--text)}
+.install-card .btn{margin-top:10px;width:100%}
+.install-x{position:absolute;top:6px;left:8px;color:var(--muted-2);font-size:20px;line-height:1;padding:6px 8px}
