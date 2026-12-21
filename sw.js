@@ -1,10 +1,10 @@
 /* حساباتي — offline shell with self-updating cache */
-const CACHE = 'kashk-v13';
+const CACHE = 'kashk-v14';
 const ASSETS = [
   './',
   './index.html',
-  './style.css?v=13',
-  './app.js?v=13',
+  './style.css?v=14',
+  './app.js?v=14',
   './manifest.webmanifest',
   './icon-180.png',
   './icon-192.png',
