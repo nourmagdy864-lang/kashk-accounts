@@ -431,6 +431,23 @@ function appNameOf() {
   return 'تطبيق تاني';
 }
 
+const HINT_KEY = 'kashk.install.hint';
+function hintDismissed() { try { return localStorage.getItem(HINT_KEY) === 'off'; } catch (e) { return true; } }
+function installHintHTML() {
+  if (isStandalone() || hintDismissed()) return '';
+  let body;
+  if (isInApp()) {
+    body = `<b>افتح الرابط من سفاري أو كروم</b> — من جوه ${esc(appNameOf())} التثبيت مش هينفع والبيانات ممكن تضيع.<button class="btn sm" type="button" data-action="copy-link">انسخ الرابط</button>`;
+  } else if (isIOS()) {
+    body = `<b>ثبّت التطبيق:</b> اضغط زرار المشاركة <b>⬆︎</b> تحت، وبعدين <b>إضافة إلى الشاشة الرئيسية</b> — كده بياناتك تفضل ثابتة في مكان واحد.`;
+  } else if (deferredPrompt) {
+    body = `<b>ثبّت التطبيق على الشاشة الرئيسية</b> عشان يفتح بسرعة وبياناتك تفضل في مكان واحد.<button class="btn sm" type="button" data-action="install">تثبيت</button>`;
+  } else {
+    body = `<b>ثبّت التطبيق:</b> من قائمة المتصفح (⋮) اختار <b>إضافة إلى الشاشة الرئيسية</b>.`;
+  }
+  return `<div class="install-card"><button class="install-x" type="button" data-action="dismiss-hint" aria-label="قفل">×</button><span>${body}</span></div>`;
+}
+
 function installBlockHTML() {
   if (isStandalone()) return `<div class="mini"><span>التطبيق</span><b>متثبت على الشاشة الرئيسية ✓</b></div>`;
   if (isInApp()) return `<div class="warn-box">انت فاتح الرابط جوه ${esc(appNameOf())}، والمتصفح ده مش بيثبّت تطبيقات وممكن يمسح البيانات لوحده. افتح الرابط من سفاري أو كروم الأول.<button class="btn sm" type="button" data-action="copy-link">انسخ الرابط</button></div>`;
@@ -526,6 +543,7 @@ function todayScreen() {
   const net = t.total - exp;
   const rows = salesInDay(k).slice().sort((a, b) => new Date(b.ts) - new Date(a.ts));
   return `
+  ${installHintHTML()}
   <div class="hero"><span class="ring"></span><span class="ring small"></span>
     <div class="label">مبيعات النهارده</div>
     <div class="value"><span class="num">${money(t.total)}</span><span class="cur">ج.م</span></div>
@@ -800,6 +818,11 @@ document.addEventListener('click', e => {
     return;
   }
   if (a === 'copy-link') { copyLink(); return; }
+  if (a === 'dismiss-hint') {
+    try { localStorage.setItem(HINT_KEY, 'off'); } catch (e) { }
+    render();
+    return;
+  }
   if (a === 'dismiss-iaw') {
     try { sessionStorage.setItem('kashk.iaw.dismissed', '1'); } catch (e) { }
     const bar = document.getElementById('iaw-bar'); if (bar) bar.remove();
