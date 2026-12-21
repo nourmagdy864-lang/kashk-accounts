@@ -465,7 +465,9 @@ function renderIawBar() {
   d.innerHTML = `<span>انت جوه ${esc(appNameOf())} — التثبيت والبيانات مش مضمونين هنا. افتح الرابط من سفاري أو كروم.</span>` +
     `<button class="btn sm" type="button" data-action="copy-link">انسخ الرابط</button>` +
     `<button class="iaw-x" type="button" data-action="dismiss-iaw" aria-label="قفل">×</button>`;
-  document.body.appendChild(d);
+  const main = document.querySelector('main');
+  if (main && main.parentNode) main.parentNode.insertBefore(d, main);
+  else document.body.appendChild(d);
 }
 
 function settingsSheetHTML() {
