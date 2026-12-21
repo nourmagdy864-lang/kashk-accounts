@@ -154,7 +154,9 @@ function save() {
 }
 
 let state = load();
-const ui = { tab: 'today', customer: null, openDay: null, monthOffset: 0, sheet: null };
+const ui = { tab: 'today', day: todayKey(), customer: null, openDay: null, monthOffset: 0, sheet: null };
+function shiftDay(k, n) { const [y, m, d] = k.split('-').map(Number); const t = new Date(y, m - 1, d); t.setDate(t.getDate() + n); return dayKeyOf(t); }
+function isToday(k) { return k === todayKey(); }
 
 /* ---------------- accent ---------------- */
 const ACCENTS = [
@@ -438,6 +440,8 @@ function installHintHTML() {
   let body;
   if (isInApp()) {
     body = `<b>افتح الرابط من سفاري أو كروم</b> — من جوه ${esc(appNameOf())} التثبيت مش هينفع والبيانات ممكن تضيع.<button class="btn sm" type="button" data-action="copy-link">انسخ الرابط</button>`;
+  } else if (isChromeIOS()) {
+    body = `<b>كروم على الآيفون مش بيثبت تطبيقات.</b> افتح الرابط في <b>سفاري</b>، اضغط المشاركة <b>⬆︎</b>، وبعدين <b>إضافة إلى الشاشة الرئيسية</b>.<button class="btn sm" type="button" data-action="copy-link">انسخ الرابط</button>`;
   } else if (isIOS()) {
     body = `<b>ثبّت التطبيق:</b> اضغط زرار المشاركة <b>⬆︎</b> تحت، وبعدين <b>إضافة إلى الشاشة الرئيسية</b> — كده بياناتك تفضل ثابتة في مكان واحد.`;
   } else if (deferredPrompt) {
@@ -448,12 +452,15 @@ function installHintHTML() {
   return `<div class="install-card"><button class="install-x" type="button" data-action="dismiss-hint" aria-label="قفل">×</button><span>${body}</span></div>`;
 }
 
+function isChromeIOS() { return isIOS() && /CriOS/.test(navigator.userAgent || ''); }
+
 function installBlockHTML() {
   if (isStandalone()) return `<div class="mini"><span>التطبيق</span><b>متثبت على الشاشة الرئيسية ✓</b></div>`;
+  if (isChromeIOS()) return `<div class="warn-box">كروم على الآيفون مش بيثبت تطبيقات — ده مش عيب في التطبيق. افتح الرابط في <b>سفاري</b>، اضغط المشاركة <b>⬆︎</b>، وبعدين <b>إضافة إلى الشاشة الرئيسية</b>.<button class="btn sm" type="button" data-action="copy-link">انسخ الرابط</button></div>`;
   if (isInApp()) return `<div class="warn-box">انت فاتح الرابط جوه ${esc(appNameOf())}، والمتصفح ده مش بيثبّت تطبيقات وممكن يمسح البيانات لوحده. افتح الرابط من سفاري أو كروم الأول.<button class="btn sm" type="button" data-action="copy-link">انسخ الرابط</button></div>`;
-  if (deferredPrompt) return `<button class="btn primary" type="button" data-action="install">ثبّت التطبيق على الشاشة الرئيسية</button><div class="note">بعد التثبيت افتحه من الأيقونة دايمًا، ومتشغّلوش من لينك جوه تطبيق تاني.</div>`;
+  if (deferredPrompt) return `<button class="btn primary" type="button" data-action="install">ثبّت التطبيق على الشاشة الرئيسية</button><div class="note">بعد التثبيت افتحه من الأيقونة دايمًا، ومتشغّلوش من لينك جوه تطبيق تاني. لو المتصفح حطّ علامته على الأيقونة، ثبّته من كروم (أندرويد) أو سفاري (آيفون) — دول بيعملوا أيقونة نضيفة.</div>`;
   if (isIOS()) return `<div class="note">على الآيفون: افتح الرابط في <b>سفاري</b>، اضغط زرار المشاركة <b>⬆︎</b> تحت، وبعدين <b>إضافة إلى الشاشة الرئيسية</b>. من جوه واتساب أو إنستجرام مش هينفع.</div>`;
-  return `<div class="note">من قائمة المتصفح (⋮) اختار <b>تثبيت التطبيق</b> أو <b>إضافة إلى الشاشة الرئيسية</b>.</div>`;
+  return `<div class="note">من كروم: دوس على <b>⋮</b> فوق على اليمين واختار <b>تثبيت التطبيق</b> (أو <b>إضافة إلى الشاشة الرئيسية</b>). متعملش «اختصار» — الاختصار بيطلع بعلامة المتصفح على الأيقونة.</div>`;
 }
 
 function copyLink() {
@@ -536,32 +543,48 @@ function settingsSheetHTML() {
 }
 
 /* ---------------- screens ---------------- */
+function dayNavHTML() {
+  const d = ui.day, today = todayKey();
+  return `<div class="daynav">
+    <button class="daynav-btn" type="button" data-action="day-prev" aria-label="اليوم اللي قبله">›</button>
+    <div class="daynav-mid">
+      <span class="daynav-lbl">${esc(fmtDayKey(d))}${isToday(d) ? ' · النهارده' : ''}</span>
+      <input class="day-pick" type="date" value="${d}" max="${today}" data-role="day" aria-label="اختار اليوم">
+    </div>
+    <button class="daynav-btn" type="button" data-action="day-next" aria-label="اليوم اللي بعده" ${d >= today ? 'disabled' : ''}>‹</button>
+  </div>
+  ${isToday(d) ? '' : `<button class="daynav-today" type="button" data-action="day-today">رجوع للنهارده</button>`}`;
+}
+
 function todayScreen() {
-  const k = todayKey();
+  const k = ui.day;
   const t = salesOf(salesInDay(k));
   const exp = sum(expensesInDay(k));
   const net = t.total - exp;
   const rows = salesInDay(k).slice().sort((a, b) => new Date(b.ts) - new Date(a.ts));
+  const dayWord = isToday(k) ? 'النهارده' : 'اليوم';
   return `
   ${installHintHTML()}
+  ${dayNavHTML()}
   <div class="hero"><span class="ring"></span><span class="ring small"></span>
-    <div class="label">مبيعات النهارده</div>
+    <div class="label">مبيعات ${dayWord}</div>
     <div class="value"><span class="num">${money(t.total)}</span><span class="cur">ج.م</span></div>
-    <div class="sub">${esc(fmtDayShort(new Date()))} · ${t.count} ${t.count === 1 ? 'طلب' : 'طلب'}</div>
+    <div class="sub">${esc(fmtDayKey(k))} · ${t.count} طلب</div>
   </div>
   <div class="grid2">
     <div class="stat"><div class="k">كاش</div><div class="v num">${money(t.cash)}<span class="cur">ج.م</span></div></div>
     <div class="stat accent"><div class="k">آجل</div><div class="v num">${money(t.credit)}<span class="cur">ج.م</span></div></div>
   </div>
   <div class="grid2">
-    <div class="stat"><div class="k">مصاريف النهارده</div><div class="v num">${money(exp)}<span class="cur">ج.م</span></div></div>
+    <div class="stat"><div class="k">مصاريف ${dayWord}</div><div class="v num">${money(exp)}<span class="cur">ج.م</span></div></div>
     <div class="stat"><div class="k">الصافي</div><div class="v num">${money(net)}<span class="cur">ج.م</span></div></div>
   </div>
   <div class="cta"><button class="btn primary" data-action="new-sale">＋ تسجيل بيعة</button></div>
   <section>
-    <div class="sec-head"><h2>عمليات النهارده</h2><span class="hint">${rows.length ? 'اضغط للتعديل' : ''}</span></div>
+    <div class="sec-head"><h2>عمليات ${dayWord}</h2><span class="hint">${rows.length ? 'اضغط للتعديل' : ''}</span></div>
     ${rows.length ? `<div class="list">${rows.map(saleRow).join('')}</div>`
-      : `<div class="empty">${ART}مفيش عمليات النهارده لسه.<br><b>سجّل أول بيعة</b> من الزرار اللي فوق.</div>`}
+      : `<div class="empty">${ART}مفيش عمليات في اليوم ده.<br><b>سجّل أول بيعة</b> من الزرار اللي فوق.</div>`}
+    ${expensesInDay(k).length ? `<div class="sec-head" style="margin-top:14px"><h2>مصاريف ${dayWord}</h2></div><div class="list">${expensesInDay(k).map(expenseRow).join('')}</div>` : ''}
   </section>`;
 }
 
@@ -608,7 +631,7 @@ function monthScreen() {
     <button class="btn sm" data-action="month-next" ${ui.monthOffset >= 0 ? 'disabled style="opacity:.4"' : ''}>الشهر اللي بعده</button>
   </div>
   <section>
-    <div class="sec-head"><h2>يوم بيوم</h2><span class="hint">اضغط اليوم تشوف تفاصيله</span></div>
+    <div class="sec-head"><h2>يوم بيوم</h2><span class="hint">اضغط أي يوم تفتحه</span></div>
     ${keys.length ? `<div class="list">${keys.map(k => dayRow(k, days[k])).join('')}</div>`
       : `<div class="empty">${ART}مفيش حركة في ${esc(monthLabel(mk))}.</div>`}
   </section>`;
@@ -617,9 +640,8 @@ function monthScreen() {
 function dayRow(k, d) {
   const t = salesOf(d.sales);
   const exp = sum(d.exp);
-  const open = ui.openDay === k;
   return `<div class="day-row">
-    <button class="day-head" data-action="toggle-day" data-key="${k}">
+    <button class="day-head" data-action="open-day" data-key="${k}">
       <span>
         <span class="d1">${esc(fmtDayKey(k))}</span>
         <span class="d2">${t.count} ${t.count === 1 ? 'طلب' : 'طلب'}${exp ? ' · مصاريف ' + money(exp) : ''}</span>
@@ -703,6 +725,16 @@ function customerScreen(id) {
   </section>`;
 }
 
+function expenseRow(e) {
+  return `<button class="row" data-action="edit-expense" data-id="${e.id}">
+    <span class="body">
+      <span class="t1">${esc(e.note || 'مصروف')}</span>
+      <span class="t2">${esc(fmtTime(e.ts))}</span>
+    </span>
+    <span class="amt neg">${money(e.amount)}</span>
+  </button>`;
+}
+
 function expensesScreen() {
   const k = todayKey(), mk = currentMonthKey();
   const today = sum(expensesInDay(k));
@@ -739,7 +771,7 @@ function render() {
   applyCount();
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === ui.tab));
   const sub = document.getElementById('hdr-sub');
-  sub.textContent = ui.tab === 'today' ? 'النهارده' : ui.tab === 'month' ? monthLabel(currentMonthKey()) : ui.tab === 'credit' ? 'الآجل' : 'مصاريف';
+  sub.textContent = ui.tab === 'today' ? (isToday(ui.day) ? 'النهارده' : fmtDayShort(ui.day)) : ui.tab === 'month' ? monthLabel(currentMonthKey()) : ui.tab === 'credit' ? 'الآجل' : 'مصاريف';
 }
 
 /* ---------------- actions ---------------- */
@@ -799,7 +831,10 @@ document.addEventListener('click', e => {
     save(); closeSheet(); render(); toast('اتحذف');
     return;
   }
-  if (a === 'toggle-day') { ui.openDay = ui.openDay === el.dataset.key ? null : el.dataset.key; render(); return; }
+  if (a === 'open-day') { ui.day = el.dataset.key; ui.tab = 'today'; render(); window.scrollTo({ top: 0 }); return; }
+  if (a === 'day-prev') { ui.day = shiftDay(ui.day, -1); render(); return; }
+  if (a === 'day-next') { if (ui.day < todayKey()) { ui.day = shiftDay(ui.day, 1); render(); } return; }
+  if (a === 'day-today') { ui.day = todayKey(); render(); return; }
   if (a === 'month-prev') { ui.monthOffset -= 1; ui.openDay = null; render(); return; }
   if (a === 'month-next') { if (ui.monthOffset < 0) { ui.monthOffset += 1; ui.openDay = null; render(); } return; }
   if (a === 'open-backup' || a === 'open-settings') { openSheet('settings', {}); return; }
@@ -934,6 +969,11 @@ document.addEventListener('submit', e => {
 });
 
 document.addEventListener('change', e => {
+  if (e.target.dataset && e.target.dataset.role === 'day') {
+    const v = e.target.value;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(v)) { ui.day = v > todayKey() ? todayKey() : v; ui.tab = 'today'; render(); }
+    return;
+  }
   if (e.target.dataset && e.target.dataset.role === 'import') {
     const f = e.target.files && e.target.files[0];
     if (f) importFile(f);
