@@ -210,6 +210,12 @@ function monthLabel(mk) { const [y, m] = mk.split('-').map(Number); return `${MO
 function fmtTime(ts) { const d = new Date(ts); let h = d.getHours(); const ap = h < 12 ? 'ص' : 'م'; h = h % 12 || 12; return `${h}:${pad(d.getMinutes())} ${ap}`; }
 function fmtDayShort(ts) { const d = new Date(ts); return `${WEEK[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}`; }
 function fmtDayKey(k) { const [y, m, dd] = k.split('-').map(Number); return fmtDayShort(new Date(y, m - 1, dd)); }
+function defaultEntryDate() {
+  const now = new Date();
+  if (ui.day === todayKey()) return now;
+  const [y, m, d] = ui.day.split('-').map(Number);
+  return new Date(y, m - 1, d, now.getHours(), now.getMinutes());
+}
 function localInput(ts) {
   const d = new Date(ts);
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
@@ -318,7 +324,7 @@ function saleSheetHTML(id) {
     </div>
     <div class="field">
       <label for="f-date">التاريخ والوقت</label>
-      <input class="input num" id="f-date" name="date" type="datetime-local" value="${localInput(s ? s.ts : new Date())}">
+      <input class="input num" id="f-date" name="date" type="datetime-local" value="${localInput(s ? s.ts : defaultEntryDate())}">
     </div>
     <div class="sheet-actions">
       <button class="btn primary" type="submit">${s ? 'حفظ التعديل' : 'تسجيل البيعة'}</button>
@@ -346,7 +352,7 @@ function paymentSheetHTML(customerId, amount) {
     </div>
     <div class="field">
       <label for="f-date">التاريخ والوقت</label>
-      <input class="input num" id="f-date" name="date" type="datetime-local" value="${localInput(new Date())}">
+      <input class="input num" id="f-date" name="date" type="datetime-local" value="${localInput(defaultEntryDate())}">
     </div>
     <div class="sheet-actions">
       <button class="btn primary" type="submit">تسجيل الدفعة</button>
@@ -393,7 +399,7 @@ function expenseSheetHTML(id) {
     </div>
     <div class="field">
       <label for="f-date">التاريخ والوقت</label>
-      <input class="input num" id="f-date" name="date" type="datetime-local" value="${localInput(e ? e.ts : new Date())}">
+      <input class="input num" id="f-date" name="date" type="datetime-local" value="${localInput(e ? e.ts : defaultEntryDate())}">
     </div>
     <div class="sheet-actions">
       <button class="btn primary" type="submit">حفظ</button>
