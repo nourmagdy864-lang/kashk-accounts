@@ -676,11 +676,8 @@ function dayRow(k, d) {
         <span class="d2">${t.count} ${t.count === 1 ? 'طلب' : 'طلب'}${exp ? ' · مصاريف ' + money(exp) : ''}</span>
       </span>
       <span class="amt num">${money(t.total)}</span>
+      <span class="chev" aria-hidden="true">${CHEV}</span>
     </button>
-    ${open ? `<div class="day-detail">
-      ${d.sales.slice().sort((a, b) => new Date(b.ts) - new Date(a.ts)).map(s => `<div class="mini"><span>${esc((s.type === 'credit' ? customerName(s.customerId) : 'كاش') + ' · ' + fmtTime(s.ts))}</span><b>${money(s.amount)}</b></div>`).join('')}
-      ${d.exp.map(e => `<div class="mini"><span>مصروف · ${esc(e.note || '')}</span><b>−${money(e.amount)}</b></div>`).join('')}
-    </div>` : ''}
   </div>`;
 }
 
